@@ -29,7 +29,15 @@ export type ChatMessage = {
   kind?: 'text' | 'offer' | 'system';
 };
 
-export type OfferKind = 'support' | 'view' | 'unattended';
+export type OfferKind =
+  | 'support'
+  | 'view'
+  | 'unattended'
+  | 'file'
+  | 'terminal'
+  | 'portForward'
+  | 'camera'
+  | 'rdp';
 
 export type Offer = {
   id: string;

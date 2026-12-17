@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ChatMessage, Contact, OfferKind } from '../data/types';
+import type { SessionMode } from '../lib/rustdesk';
 import { Avatar } from './Avatar';
 import { StatusDot } from './StatusDot';
 
@@ -7,6 +8,19 @@ const OFFER_LABELS: Record<OfferKind, string> = {
   support: 'Destek Teklifi Gönder',
   view: 'İzleme Teklifi Gönder',
   unattended: 'Sürekli Erişim Parolası',
+  file: 'Dosya transferi…',
+  terminal: 'Terminal…',
+  portForward: 'Port forward…',
+  camera: 'Kamera…',
+  rdp: 'RDP…',
+};
+
+const DIRECT_SESSION: Partial<Record<OfferKind, SessionMode>> = {
+  file: 'file',
+  terminal: 'terminal',
+  portForward: 'portForward',
+  camera: 'camera',
+  rdp: 'rdp',
 };
 
 export function ChatWindow({
@@ -16,6 +30,7 @@ export function ChatWindow({
   onSend,
   onOffer,
   onConnectUnattended,
+  onSessionConnect,
 }: {
   contact: Contact;
   messages: ChatMessage[];
@@ -23,6 +38,7 @@ export function ChatWindow({
   onSend: (text: string) => void;
   onOffer: (kind: OfferKind) => void;
   onConnectUnattended: () => void;
+  onSessionConnect?: (mode: SessionMode) => void;
 }) {
   const [text, setText] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
@@ -120,8 +136,16 @@ export function ChatWindow({
                     type="button"
                     onClick={() => {
                       setMenuOpen(false);
-                      if (kind === 'unattended') onConnectUnattended();
-                      else onOffer(kind);
+                      if (kind === 'unattended') {
+                        onConnectUnattended();
+                        return;
+                      }
+                      const session = DIRECT_SESSION[kind];
+                      if (session && onSessionConnect) {
+                        onSessionConnect(session);
+                        return;
+                      }
+                      onOffer(kind);
                     }}
                     style={{
                       display: 'block',
@@ -183,69 +207,63 @@ export function ChatWindow({
             flex: 1,
             overflow: 'auto',
             padding: 14,
-            background:
-              'linear-gradient(180deg, rgba(13,148,136,0.04), transparent 120px), var(--dx-bg)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+            background: 'var(--dx-bg)',
           }}
         >
           {messages.map((m) => (
             <div
               key={m.id}
               style={{
-                display: 'flex',
-                justifyContent: m.from === 'me' ? 'flex-end' : 'flex-start',
-                marginBottom: 10,
+                alignSelf: m.from === 'me' ? 'flex-end' : 'flex-start',
+                maxWidth: '82%',
+                padding: '8px 12px',
+                borderRadius: 12,
+                background:
+                  m.kind === 'system'
+                    ? 'transparent'
+                    : m.from === 'me'
+                      ? 'var(--dx-accent)'
+                      : 'var(--dx-surface)',
+                color:
+                  m.kind === 'system'
+                    ? 'var(--dx-ink-muted)'
+                    : m.from === 'me'
+                      ? '#fff'
+                      : 'var(--dx-ink)',
+                fontSize: m.kind === 'system' ? 12 : 13,
+                border:
+                  m.from === 'them' && m.kind !== 'system'
+                    ? '1px solid var(--dx-border)'
+                    : 'none',
               }}
             >
+              {m.text}
               <div
                 style={{
-                  maxWidth: '80%',
-                  padding: '9px 12px',
-                  borderRadius: m.from === 'me' ? '14px 14px 4px 14px' : '14px 14px 14px 4px',
-                  background:
-                    m.kind === 'offer'
-                      ? 'var(--dx-accent-soft)'
-                      : m.from === 'me'
-                        ? 'var(--dx-accent)'
-                        : 'var(--dx-surface)',
-                  color:
-                    m.from === 'me' && m.kind !== 'offer' ? '#fff' : 'var(--dx-ink)',
-                  fontSize: 13,
-                  lineHeight: 1.4,
-                  border: m.from === 'them' || m.kind === 'offer' ? '1px solid var(--dx-border)' : 'none',
-                  boxShadow: '0 2px 8px rgba(15,27,45,0.04)',
+                  fontSize: 10,
+                  opacity: 0.7,
+                  marginTop: 4,
+                  textAlign: m.from === 'me' ? 'right' : 'left',
                 }}
               >
-                {m.text}
-                <div
-                  style={{
-                    marginTop: 4,
-                    fontSize: 10,
-                    opacity: 0.65,
-                    textAlign: 'right',
-                  }}
-                >
-                  {m.at}
-                </div>
+                {m.at}
               </div>
             </div>
           ))}
           <div ref={endRef} />
         </div>
 
-        <footer
+        <div
           style={{
             display: 'flex',
-            alignItems: 'center',
             gap: 8,
-            padding: '10px 12px',
+            padding: 12,
             borderTop: '1px solid var(--dx-border)',
-            background: 'var(--dx-surface)',
           }}
         >
-          <StatusDot presence={contact.presence} />
-          <span style={{ fontSize: 11, color: 'var(--dx-ink-muted)', marginRight: 4 }}>
-            [{contact.presence === 'online' ? 'Online' : contact.presence}]
-          </span>
           <input
             value={text}
             onChange={(e) => setText(e.target.value)}
@@ -255,30 +273,27 @@ export function ChatWindow({
             placeholder="Mesaj yaz…"
             style={{
               flex: 1,
-              height: 38,
+              height: 40,
               borderRadius: 10,
               border: '1px solid var(--dx-border)',
               padding: '0 12px',
-              background: 'var(--dx-bg)',
-              outline: 'none',
             }}
           />
           <button
             type="button"
             onClick={submit}
-            title="Gönder"
             style={{
-              width: 38,
-              height: 38,
+              height: 40,
+              padding: '0 16px',
               borderRadius: 10,
               background: 'var(--dx-accent)',
               color: '#fff',
-              fontSize: 16,
+              fontWeight: 700,
             }}
           >
-            ✈
+            Gönder
           </button>
-        </footer>
+        </div>
       </div>
     </div>
   );

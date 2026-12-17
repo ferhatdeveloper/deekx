@@ -1,11 +1,15 @@
 # Deekx
 
-Alpemix benzeri **uzak destek istemcisi** — RustDesk motoru, CRM bağımsız.
+Alpemix benzeri **uzak destek istemcisi** — hibrit **RustDesk** motoru.
 
-- **Listem** — gruplar, online/away/offline, favori
-- **Mesajlar** — yazışma + Destek / İzleme teklifi
-- **Sürekli erişim** — parola ile unattended bağlan
-- **Bağlantı** — `rustdesk://` → self-host `id.exfinpdks.com`
+- **Listem** — gruplar, sağ tık menü, kullanıcı/grup CRUD
+- **Mesajlar** — yazışma + Destek / İzleme + dosya / terminal / port / kamera / RDP
+- **Talepler** — müşteri bağlantı talepleri; sürekli erişim parolası
+- **Bağlantı ekranı** — Bekle|Kur, oturum tipi, Geçmiş, CRM, Motor (QR / deploy)
+- **CRM** — giriş sonrası firma seçimi + uzak destek kaydı
+- **Motor** — masaüstü sidecar CLI; mobil deep link + resmi RustDesk app
+
+Detay: [`docs/RUSTDESK_ENGINE.md`](docs/RUSTDESK_ENGINE.md) · Üretim cutover: [`docs/GO_LIVE.md`](docs/GO_LIVE.md)
 
 ## Geliştirme (web UI)
 
@@ -17,38 +21,47 @@ npm run dev
 
 Tarayıcı: http://localhost:1420
 
-## Masaüstü (Tauri)
-
-Önkoşul: [Rust](https://rustup.rs), platform bağımlılıkları ([Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)).
+## Masaüstü (Tauri + sidecar)
 
 ```bash
+# Opsiyonel: resmi rustdesk.exe
+cp /path/to/rustdesk.exe src-tauri/resources/rustdesk/rustdesk.exe
+
 npm install
 npm run tauri:dev
-# üretim:
 npm run tauri:build
 ```
 
-Windows MSI/NSIS çıktısı: `src-tauri/target/release/bundle/`
+Binary yoksa PATH’teki `rustdesk` veya `DEEKX_RUSTDESK_PATH` kullanılır; yoksa deep link’e düşülür.
 
-## Windows paket script
+## CI (GitHub Actions)
+
+`main` push / PR / manuel: **Web**, **Windows** (NSIS+MSI), **Android** APK → Artifacts.
+
+Repo: https://github.com/ferhatdeveloper/deekx
+
+## Windows paket
 
 ```bash
-npm run package:windows
+DEEKX_RUSTDESK_SRC=/path/to/rustdesk.exe npm run package:windows
 ```
-
-`release/` altına not + (Tauri build varsa) bundle kopyası yazar.
 
 ## Yapılandırma
 
-`.env.example` → `.env`:
-
 | Değişken | Açıklama |
 | --- | --- |
-| `VITE_RUSTDESK_ID_SERVER` | hbbs host (varsayılan `id.exfinpdks.com`) |
+| `VITE_MERKEZ_API_BASE` | Merkez SaaS API (varsayılan `https://api.retailex.app/merkez`) |
+| `VITE_CRM_API_BASE` | Opsiyonel CRM (`off` = kapalı) |
+| `VITE_RUSTDESK_ID_SERVER` | hbbs host |
 | `VITE_RUSTDESK_PUB_KEY` | hbbs public key |
+| `DEEKX_RUSTDESK_PATH` | sidecar binary yolu (runtime) |
 
-Karşı tarafta RustDesk / uyumlu istemci aynı ID sunucusuna bağlı olmalı.
+SaaS: [`docs/MERKEZ_SAAS.md`](docs/MERKEZ_SAAS.md) — CRM zorunlu değil.
+
+## AGPL
+
+RustDesk motoru AGPL-3.0. Sidecar dağıtımında kaynak bildirimi gerekir — `docs/RUSTDESK_ENGINE.md`.
 
 ## Marka
 
-Ürün adı **Deekx**. EXFIN CRM / ArzenGroup / CrossDesk bağlantısı yok.
+Ürün adı **Deekx**.

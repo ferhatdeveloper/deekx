@@ -1,9 +1,14 @@
 import type { Contact, OfferKind } from '../data/types';
 
-const TITLES: Record<OfferKind, string> = {
+const TITLES: Partial<Record<OfferKind, string>> = {
   support: 'Destek teklifi',
   view: 'İzleme teklifi',
   unattended: 'Sürekli erişim',
+  file: 'Dosya transferi',
+  terminal: 'Terminal',
+  portForward: 'Port forward',
+  camera: 'Kamera',
+  rdp: 'RDP',
 };
 
 export function OfferAcceptModal({
@@ -17,6 +22,14 @@ export function OfferAcceptModal({
   onAccept: () => void;
   onReject: () => void;
 }) {
+  const title = TITLES[kind] || 'Bağlantı teklifi';
+  const detail =
+    kind === 'view'
+      ? 'ekran izleme'
+      : kind === 'support' || kind === 'unattended'
+        ? 'uzak destek'
+        : title.toLowerCase();
+
   return (
     <div
       style={{
@@ -53,13 +66,10 @@ export function OfferAcceptModal({
         >
           Deekx
         </div>
-        <h2 style={{ margin: '0 0 8px', fontSize: 18, fontWeight: 700 }}>
-          {TITLES[kind]}
-        </h2>
+        <h2 style={{ margin: '0 0 8px', fontSize: 18, fontWeight: 700 }}>{title}</h2>
         <p style={{ margin: '0 0 18px', fontSize: 14, color: 'var(--dx-ink-muted)', lineHeight: 1.5 }}>
-          <strong style={{ color: 'var(--dx-ink)' }}>{contact.name}</strong> size{' '}
-          {kind === 'view' ? 'ekran izleme' : 'uzak destek'} teklifi gönderdi. Kabul
-          ederseniz RustDesk oturumu başlar.
+          <strong style={{ color: 'var(--dx-ink)' }}>{contact.name}</strong> size {detail}{' '}
+          teklifi gönderdi. Kabul ederseniz RustDesk oturumu başlar.
         </p>
         <div style={{ display: 'flex', gap: 10 }}>
           <button

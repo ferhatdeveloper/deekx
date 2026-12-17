@@ -1,38 +1,228 @@
-import { RUSTDESK_ID_SERVER, RUSTDESK_PUB_KEY } from './config';
+import {
+  RUSTDESK_ANDROID_STORE,
+  RUSTDESK_DOWNLOAD_PAGE,
+  RUSTDESK_ID_SERVER,
+  RUSTDESK_IOS_STORE,
+  RUSTDESK_PUB_KEY,
+  rustdeskDeployString,
+} from './config';
 
-/**
- * rustdesk://<id>/r@<server>?key=...  (force relay + custom ID sunucusu)
- */
-export function buildRustDeskUrl(remoteId: string, password?: string): string {
-  const id = remoteId.trim();
-  const base = `rustdesk://${encodeURIComponent(id)}/r@${RUSTDESK_ID_SERVER}?key=${encodeURIComponent(RUSTDESK_PUB_KEY)}`;
-  return password ? `${base}&password=${encodeURIComponent(password)}` : base;
+/** RustDesk oturum tipleri (CLI + deep link). */
+export type SessionMode =
+  | 'control'
+  | 'view'
+  | 'file'
+  | 'terminal'
+  | 'portForward'
+  | 'camera'
+  | 'rdp';
+
+export const SESSION_MODES: {
+  id: SessionMode;
+  label: string;
+  short: string;
+  cliFlag: string;
+  uriAuthority: string;
+}[] = [
+  { id: 'control', label: 'Uzaktan kontrol', short: 'Kontrol', cliFlag: '--connect', uriAuthority: 'connect' },
+  { id: 'view', label: 'Sadece izle', short: 'İzle', cliFlag: '--connect', uriAuthority: 'connect' },
+  { id: 'file', label: 'Dosya transferi', short: 'Dosya', cliFlag: '--file-transfer', uriAuthority: 'file-transfer' },
+  { id: 'terminal', label: 'Terminal', short: 'Terminal', cliFlag: '--terminal', uriAuthority: 'terminal' },
+  { id: 'portForward', label: 'Port forward', short: 'Port', cliFlag: '--port-forward', uriAuthority: 'port-forward' },
+  { id: 'camera', label: 'Kamera', short: 'Kamera', cliFlag: '--view-camera', uriAuthority: 'view-camera' },
+  { id: 'rdp', label: 'RDP', short: 'RDP', cliFlag: '--rdp', uriAuthority: 'rdp' },
+];
+
+export function sessionModeMeta(mode: SessionMode) {
+  return SESSION_MODES.find((m) => m.id === mode) || SESSION_MODES[0];
 }
 
+export type LaunchSpec = {
+  mode: SessionMode;
+  remoteId: string;
+  password?: string;
+  forceRelay?: boolean;
+  /** CLI argümanları (sidecar) */
+  cliArgs: string[];
+  /** Deep link / URI fallback */
+  uri: string;
+};
+
+function cleanId(remoteId: string): string {
+  return remoteId.replace(/\s+/g, '').trim();
+}
+
+/**
+ * rustdesk://connect/<id>/r@host?key=…&password=…
+ * rustdesk://file-transfer/<id>@host?key=…
+ */
+export function buildRustDeskUri(input: {
+  mode: SessionMode;
+  remoteId: string;
+  password?: string;
+  forceRelay?: boolean;
+}): string {
+  const id = cleanId(input.remoteId);
+  const meta = sessionModeMeta(input.mode);
+  const forceRelay = input.forceRelay !== false;
+  const hostPart = forceRelay
+    ? `/r@${RUSTDESK_ID_SERVER}`
+    : `@${RUSTDESK_ID_SERVER}`;
+  const params = new URLSearchParams();
+  params.set('key', RUSTDESK_PUB_KEY);
+  if (input.password) params.set('password', input.password);
+  if (input.mode === 'view') params.set('view_only', 'true');
+  return `rustdesk://${meta.uriAuthority}/${encodeURIComponent(id)}${hostPart}?${params.toString()}`;
+}
+
+/** Eski tek-ID deep link (geriye uyum). */
+export function buildRustDeskUrl(remoteId: string, password?: string): string {
+  return buildRustDeskUri({ mode: 'control', remoteId, password, forceRelay: true });
+}
+
+export function buildRustDeskCliArgs(input: {
+  mode: SessionMode;
+  remoteId: string;
+  password?: string;
+  forceRelay?: boolean;
+}): string[] {
+  const id = cleanId(input.remoteId);
+  const meta = sessionModeMeta(input.mode);
+  const args = [meta.cliFlag, id];
+  if (input.password) {
+    args.push('--password', input.password);
+  }
+  if (input.forceRelay !== false) {
+    args.push('--relay');
+  }
+  return args;
+}
+
+export function buildRustDeskLaunch(input: {
+  mode: SessionMode;
+  remoteId: string;
+  password?: string;
+  forceRelay?: boolean;
+}): LaunchSpec {
+  const mode = input.mode || 'control';
+  const remoteId = cleanId(input.remoteId);
+  return {
+    mode,
+    remoteId,
+    password: input.password,
+    forceRelay: input.forceRelay !== false,
+    cliArgs: buildRustDeskCliArgs({ ...input, mode, remoteId }),
+    uri: buildRustDeskUri({ ...input, mode, remoteId }),
+  };
+}
+
+export function isMobileUa(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+}
+
+export function rustdeskStoreUrl(): string {
+  if (typeof navigator === 'undefined') return RUSTDESK_DOWNLOAD_PAGE;
+  if (/iPhone|iPad|iPod/i.test(navigator.userAgent)) return RUSTDESK_IOS_STORE;
+  if (/Android/i.test(navigator.userAgent)) return RUSTDESK_ANDROID_STORE;
+  return RUSTDESK_DOWNLOAD_PAGE;
+}
+
+function isTauri(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+/** RustDesk motorunun ürettiği peer ID (`--get-id`). */
+export async function fetchRustDeskId(): Promise<{
+  ok: boolean;
+  id?: string;
+  error?: string;
+}> {
+  if (!isTauri()) {
+    return { ok: false, error: 'RustDesk ID yalnızca masaüstü (Tauri) motorundan okunur' };
+  }
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    const id = await invoke<string>('rustdesk_get_id');
+    const clean = String(id || '').replace(/\D/g, '');
+    if (clean.length < 6) return { ok: false, error: 'Geçersiz RustDesk ID' };
+    return { ok: true, id: clean };
+  } catch (e) {
+    return {
+      ok: false,
+      error: e instanceof Error ? e.message : 'RustDesk ID alınamadı',
+    };
+  }
+}
+
+/** Kalıcı RustDesk parolası (`--password`). */
+export async function setRustDeskPassword(
+  password: string
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isTauri()) {
+    return { ok: false, error: 'Parola yalnızca masaüstü motorunda ayarlanır' };
+  }
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('rustdesk_set_password', { password });
+    return { ok: true };
+  } catch (e) {
+    return {
+      ok: false,
+      error: e instanceof Error ? e.message : 'Parola ayarlanamadı',
+    };
+  }
+}
+
+/**
+ * Sidecar-first (Tauri): RustDesk binary + CLI.
+ * Fallback: deep link (tarayıcı / mobil).
+ */
 export async function openRustDeskConnection(
   remoteId: string,
-  password?: string
-): Promise<{ ok: boolean; error?: string }> {
-  const id = (remoteId || '').trim();
+  password?: string,
+  mode: SessionMode = 'control'
+): Promise<{ ok: boolean; error?: string; via?: 'sidecar' | 'uri' }> {
+  const id = cleanId(remoteId);
   if (!id) return { ok: false, error: 'Remote ID gerekli' };
 
-  const url = buildRustDeskUrl(id, password);
+  const launch = buildRustDeskLaunch({ mode, remoteId: id, password });
 
-  try {
-    // Tauri shell plugin (desktop)
-    const { open } = await import('@tauri-apps/plugin-shell');
-    await open(url);
-    return { ok: true };
-  } catch {
-    // Browser / dev fallback
+  if (isTauri()) {
     try {
-      window.location.href = url;
-      return { ok: true };
+      const { invoke } = await import('@tauri-apps/api/core');
+      await invoke('launch_rustdesk', {
+        args: launch.cliArgs,
+        applyConfig: true,
+        configString: rustdeskDeployString(),
+      });
+      return { ok: true, via: 'sidecar' };
     } catch (e) {
-      return {
-        ok: false,
-        error: e instanceof Error ? e.message : 'RustDesk açılamadı',
-      };
+      // Sidecar yok / spawn başarısız → URI dene
+      try {
+        const { open } = await import('@tauri-apps/plugin-shell');
+        await open(launch.uri);
+        return { ok: true, via: 'uri' };
+      } catch {
+        return {
+          ok: false,
+          error:
+            e instanceof Error
+              ? e.message
+              : 'RustDesk motoru bulunamadı — kurun veya DEEKX_RUSTDESK_PATH ayarlayın',
+        };
+      }
     }
+  }
+
+  // Browser / mobil PWA
+  try {
+    window.location.href = launch.uri;
+    return { ok: true, via: 'uri' };
+  } catch (e) {
+    return {
+      ok: false,
+      error: e instanceof Error ? e.message : 'Uzak bağlantı açılamadı',
+    };
   }
 }

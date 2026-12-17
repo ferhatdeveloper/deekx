@@ -91,3 +91,67 @@ button {
     transform: translateX(0);
   }
 }
+
+@keyframes dx-conn-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes dx-soft-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+@keyframes dx-wait-bar {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 200% 50%;
+  }
+}
+
+.dx-conn-dialog {
+  animation: dx-conn-in 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dx-conn-tab:hover {
+  color: var(--dx-ink) !important;
+}
+
+.dx-conn-row:hover {
+  border-color: rgba(13, 148, 136, 0.28) !important;
+  background: linear-gradient(90deg, rgba(13, 148, 136, 0.06), transparent) !important;
+}
+
+.dx-conn-input:focus {
+  border-color: var(--dx-accent) !important;
+  box-shadow: 0 0 0 3px var(--dx-accent-soft);
+}
+
+.dx-conn-primary:hover:not(:disabled) {
+  filter: brightness(1.05);
+  transform: translateY(-1px);
+}
+
+.dx-conn-primary:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.dx-conn-ghost:hover:not(:disabled) {
+  background: var(--dx-accent-soft) !important;
+  color: var(--dx-accent-strong) !important;
+}

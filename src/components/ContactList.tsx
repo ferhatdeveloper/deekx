@@ -13,21 +13,40 @@ export function ContactList({
   onToggleGroup,
   onOpenContact,
   onToggleFavorite,
+  onContactContext,
+  onGroupContext,
+  onListContext,
 }: {
   groups: ContactGroup[];
   onToggleGroup: (id: string) => void;
   onOpenContact: (c: Contact) => void;
   onToggleFavorite: (contactId: string) => void;
+  onContactContext: (c: Contact, groupId: string, x: number, y: number) => void;
+  onGroupContext: (g: ContactGroup, x: number, y: number) => void;
+  onListContext: (x: number, y: number) => void;
 }) {
   return (
-    <div style={{ flex: 1, overflow: 'auto', padding: '4px 0 16px' }}>
+    <div
+      style={{ flex: 1, overflow: 'auto', padding: '4px 0 16px' }}
+      onContextMenu={(e) => {
+        if ((e.target as HTMLElement).closest('[data-row], [data-group]')) return;
+        e.preventDefault();
+        onListContext(e.clientX, e.clientY);
+      }}
+    >
       {groups.map((g) => {
         const { total, online } = groupCounts(g);
         return (
           <section key={g.id} style={{ marginBottom: 4 }}>
             <button
               type="button"
+              data-group
               onClick={() => onToggleGroup(g.id)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onGroupContext(g, e.clientX, e.clientY);
+              }}
               style={{
                 width: '100%',
                 display: 'flex',
@@ -64,6 +83,17 @@ export function ContactList({
                   ✈
                 </span>
               )}
+              <span
+                role="presentation"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                  onGroupContext(g, r.left, r.bottom + 4);
+                }}
+                style={{ color: 'var(--dx-ink-muted)', fontSize: 14, padding: '0 2px' }}
+              >
+                ⋮
+              </span>
             </button>
 
             {g.expanded && (
@@ -83,15 +113,21 @@ export function ContactList({
                       color: 'var(--dx-ink-faint)',
                     }}
                   >
-                    Bu grupta kimse yok
+                    Bu grupta kimse yok — sağ tık ile kullanıcı ekleyin
                   </li>
                 )}
                 {g.contacts.map((c) => (
                   <li key={c.id}>
                     <div
+                      data-row
                       role="button"
                       tabIndex={0}
                       onDoubleClick={() => onOpenContact(c)}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onContactContext(c, g.id, e.clientX, e.clientY);
+                      }}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') onOpenContact(c);
                       }}
@@ -133,7 +169,7 @@ export function ContactList({
                         style={{
                           flex: 1,
                           fontSize: 13.5,
-                          fontWeight: c.presence === 'offline' ? 500 : 650,
+                          fontWeight: c.presence === 'offline' ? 500 : 600,
                           color:
                             c.presence === 'offline'
                               ? 'var(--dx-ink-faint)'
@@ -167,7 +203,8 @@ export function ContactList({
                         title="Menü"
                         onClick={(e) => {
                           e.stopPropagation();
-                          onOpenContact(c);
+                          const r = e.currentTarget.getBoundingClientRect();
+                          onContactContext(c, g.id, r.left, r.bottom + 4);
                         }}
                         style={{
                           color: 'var(--dx-ink-muted)',

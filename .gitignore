@@ -15,3 +15,11 @@ release/
 *.exe
 *.msi
 *.dmg
+# Sidecar binary (AGPL) — README kalır
+src-tauri/resources/rustdesk/rustdesk
+src-tauri/resources/rustdesk/rustdesk.exe
+!src-tauri/resources/rustdesk/README.txt
+
+# Local DB dumps (do not commit)
+db/backups/
+*.dump

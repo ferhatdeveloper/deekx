@@ -1,21 +1,24 @@
 import { useState } from 'react';
+import type { SessionMode } from '../lib/rustdesk';
 
 export function ConnectIdDialog({
   title,
   initialId,
   initialPassword,
+  initialMode = 'control',
   onCancel,
   onConnect,
 }: {
   title: string;
   initialId?: string;
   initialPassword?: string;
+  /** Kept for API uyumu — her zaman control kullanılır */
+  initialMode?: SessionMode;
   onCancel: () => void;
-  onConnect: (id: string, password: string) => void;
+  onConnect: (id: string, password: string, mode: SessionMode) => void;
 }) {
   const [id, setId] = useState(initialId || '');
   const [password, setPassword] = useState(initialPassword || '');
-
   const can = id.trim().length > 0;
 
   return (
@@ -43,10 +46,10 @@ export function ConnectIdDialog({
       >
         <h2 style={{ margin: '0 0 6px', fontSize: 17 }}>{title}</h2>
         <p style={{ margin: '0 0 14px', fontSize: 12, color: 'var(--dx-ink-muted)' }}>
-          Self-host RustDesk ID sunucusu kullanılır (crossdesk.cn bulut ID’si değil).
+          Karşı tarafın RustDesk ID ve parolasını girin (self-host: id.exfinpdks.com).
         </p>
         <label style={{ display: 'block', fontSize: 12, marginBottom: 6, color: 'var(--dx-ink-muted)' }}>
-          Remote ID
+          RustDesk ID
         </label>
         <input
           value={id}
@@ -63,7 +66,7 @@ export function ConnectIdDialog({
           }}
         />
         <label style={{ display: 'block', fontSize: 12, marginBottom: 6, color: 'var(--dx-ink-muted)' }}>
-          Parola (opsiyonel / sürekli erişim)
+          RustDesk parola
         </label>
         <input
           value={password}
@@ -96,7 +99,7 @@ export function ConnectIdDialog({
           <button
             type="button"
             disabled={!can}
-            onClick={() => onConnect(id.trim(), password)}
+            onClick={() => onConnect(id.trim(), password, initialMode || 'control')}
             style={{
               flex: 1,
               height: 42,

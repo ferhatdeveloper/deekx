@@ -1,4 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <rect width="64" height="64" rx="16" fill="#0d9488"/>
-  <path d="M18 40V24l14 16 14-16v16" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Deekx">
+  <rect width="64" height="64" rx="14" fill="#0d9488"/>
+  <path fill="#ffffff" fill-rule="evenodd" d="M16 13h14.2c13.05 0 22.8 8.55 22.8 19s-9.75 19-22.8 19H16V13zm9.2 8.2v21.6h5c7.75 0 13.6-5.05 13.6-10.8S37.95 21.2 30.2 21.2h-5z"/>
+  <circle cx="34" cy="26.5" r="3.2" fill="#ffffff"/>
+  <circle cx="41.2" cy="37.5" r="3.2" fill="#ffffff"/>
+  <path d="M35.4 29l3.9 6.2" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>
+  <circle cx="50" cy="18" r="2.4" fill="#99f6e4"/>
 </svg>
