@@ -1,28 +1,15 @@
-Deekx Engine sidecar placement
-==============================
+Deekx Engine sidecar
+====================
 
-Put the Deekx Engine binary in this directory:
+Kullanıcıya görünen UI yalnızca Deekx host’tur. Motor ana ekranı AÇILMAZ.
 
-  deekx-engine.exe   (Windows)
-  deekx-engine       (Linux / macOS)
+macOS:
+  ~/Library/Application Support/com.deekx.desktop/engine/DeekxEngine.app
+  (LSUIElement — Dock’ta görünmez; yalnızca CLI: --get-id / --password / --config / --connect …)
 
-Path (repo-relative):
-  src-tauri/resources/rustdesk/deekx-engine[.exe]
+  resources/rustdesk/deekx-engine → sarmalayıcı script (boş argüman = exit 2)
 
-How to obtain the binary
-  - Build from vendor/deekx-engine (see vendor/deekx-engine/README.md)
-  - Or download a GitHub Actions artifact:
-      ./scripts/fetch-engine-artifact.sh --run-id <id>
-  - Or copy manually / via DEEKX_ENGINE_SRC (package:windows)
+Windows:
+  deekx-engine.exe (Flutter runner + DLL’ler aynı klasörde)
 
-Deekx launches it as a sidecar. Do not commit the binary to git.
-
-AGPL
-  Upstream: https://github.com/rustdesk/rustdesk (AGPL-3.0)
-  Fork / source: vendor/deekx-engine/  (+ LICENSE)
-  Docs: docs/DEEKX_ENGINE.md
-
-User-facing name is Deekx (no RustDesk in UI).
-
-Legacy filename rustdesk.exe is still accepted by the resolver for
-compatibility; prefer deekx-engine[.exe].
+Asla sistem RustDesk.app / rustdesk.exe’ye düşmeyin — ayrı “Sizin Masaüstünüz” penceresi açar.

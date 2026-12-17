@@ -94,13 +94,12 @@ fn resolve_rustdesk_bin(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         let candidates = [
             res.join("rustdesk").join("deekx-engine.exe"),
             res.join("rustdesk").join("deekx-engine"),
+            res.join("rustdesk").join("deekx-engine.sh"),
             res.join("resources").join("rustdesk").join("deekx-engine.exe"),
             res.join("resources").join("rustdesk").join("deekx-engine"),
+            res.join("resources").join("rustdesk").join("deekx-engine.sh"),
             res.join("deekx-engine.exe"),
             res.join("deekx-engine"),
-            // Geçici geriye dönük dosya adları
-            res.join("rustdesk").join("rustdesk.exe"),
-            res.join("rustdesk").join("rustdesk"),
         ];
         for c in candidates {
             if c.is_file() {
@@ -135,24 +134,33 @@ fn resolve_rustdesk_bin(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         }
     }
 
+    // Sistem `rustdesk` bilinçli dışlandı — bağımsız ana ekran açıyor.
     which_bin("deekx-engine")
-        .or_else(|| which_bin("rustdesk"))
         .ok_or_else(|| "Deekx motor bulunamadı — deekx-engine paketini kurun".into())
 }
 
 fn mac_app_candidates() -> Vec<PathBuf> {
     let mut out = Vec::new();
     let home = std::env::var_os("HOME").map(PathBuf::from);
+    // Başsız motor (LSUIElement) — Deekx host yalnızca CLI ile çağırır; ana ekran yok.
+    if let Some(h) = home.as_ref() {
+        let support = h.join("Library/Application Support/com.deekx.desktop/engine");
+        out.push(support.join("DeekxEngine.app/Contents/MacOS/RustDesk"));
+        out.push(support.join("DeekxEngine.app/Contents/MacOS/Deekx"));
+        out.push(support.join("DeekxEngine.app/Contents/MacOS/deekx-engine"));
+        // Kaynaklar altında sarmalayıcı script
+        out.push(
+            h.join("Library/Application Support/com.deekx.desktop/engine/deekx-engine"),
+        );
+    }
     let bases = [
         Some(PathBuf::from("/Applications")),
         home.as_ref().map(|h| h.join("Applications")),
     ];
     for base in bases.into_iter().flatten() {
-        // Markalı paket (hedef) + geçici sistem motoru
+        // Yalnızca Deekx motor paketleri — sistem RustDesk.app ana UI açar, kullanma.
+        out.push(base.join("DeekxEngine.app/Contents/MacOS/RustDesk"));
         out.push(base.join("Deekx Engine.app/Contents/MacOS/deekx-engine"));
-        out.push(base.join("Deekx.app/Contents/MacOS/deekx-engine"));
-        out.push(base.join("RustDesk.app/Contents/MacOS/RustDesk"));
-        out.push(base.join("RustDesk.app/Contents/MacOS/rustdesk"));
     }
     out
 }

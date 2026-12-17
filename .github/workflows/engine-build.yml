@@ -56,15 +56,27 @@ jobs:
           echo "DEEKX_ENGINE_REQUIRE_SRC=${REQUIRE}"
 
           if [[ ! -f "${SRC}/Cargo.toml" ]]; then
-            echo "==> Shallow clone rustdesk → ${SRC}"
+            echo "==> Shallow clone rustdesk (+ submodules) → ${SRC}"
             rm -rf "${SRC}"
             git clone --depth 1 --single-branch --branch master \
+              --recurse-submodules --shallow-submodules \
               https://github.com/rustdesk/rustdesk.git "${SRC}"
           fi
 
           if [[ ! -f "${SRC}/Cargo.toml" ]]; then
             echo "present=false" >> "$GITHUB_OUTPUT"
             echo "::warning::clone failed — no Cargo.toml"
+            if [[ "${REQUIRE}" == "true" ]]; then
+              exit 1
+            fi
+            exit 0
+          fi
+
+          # hbb_common vb. — shallow clone bazen submodule kaçırır
+          git -C "${SRC}" submodule update --init --depth 1
+          if [[ ! -f "${SRC}/libs/hbb_common/Cargo.toml" ]]; then
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::error::libs/hbb_common missing after submodule update"
             if [[ "${REQUIRE}" == "true" ]]; then
               exit 1
             fi
@@ -106,6 +118,22 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           architecture: x64
           cache: true
+
+      - name: Generate flutter_rust_bridge
+        if: steps.src.outputs.present == 'true'
+        working-directory: vendor/deekx-engine/src
+        run: |
+          set -euo pipefail
+          cargo install cargo-expand --version 1.0.95 --locked
+          cargo install flutter_rust_bridge_codegen --version 1.80.1 --features uuid --locked
+          # Windows job uses Flutter 3.24.5 — default bridge (no 3.44 patches)
+          pushd flutter && flutter pub get && popd
+          flutter_rust_bridge_codegen \
+            --rust-input ./src/flutter_ffi.rs \
+            --dart-output ./flutter/lib/generated_bridge.dart \
+            --c-output ./flutter/macos/Runner/bridge_generated.h
+          cp -f ./flutter/macos/Runner/bridge_generated.h ./flutter/ios/Runner/bridge_generated.h
+          test -f src/bridge_generated.rs
 
       - name: Setup vcpkg
         if: steps.src.outputs.present == 'true'
@@ -184,15 +212,26 @@ jobs:
           echo "DEEKX_ENGINE_REQUIRE_SRC=${REQUIRE}"
 
           if [[ ! -f "${SRC}/Cargo.toml" ]]; then
-            echo "==> Shallow clone rustdesk → ${SRC}"
+            echo "==> Shallow clone rustdesk (+ submodules) → ${SRC}"
             rm -rf "${SRC}"
             git clone --depth 1 --single-branch --branch master \
+              --recurse-submodules --shallow-submodules \
               https://github.com/rustdesk/rustdesk.git "${SRC}"
           fi
 
           if [[ ! -f "${SRC}/Cargo.toml" ]]; then
             echo "present=false" >> "$GITHUB_OUTPUT"
             echo "::warning::clone failed — no Cargo.toml"
+            if [[ "${REQUIRE}" == "true" ]]; then
+              exit 1
+            fi
+            exit 0
+          fi
+
+          git -C "${SRC}" submodule update --init --depth 1
+          if [[ ! -f "${SRC}/libs/hbb_common/Cargo.toml" ]]; then
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::error::libs/hbb_common missing after submodule update"
             if [[ "${REQUIRE}" == "true" ]]; then
               exit 1
             fi
@@ -227,6 +266,23 @@ jobs:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
+
+      - name: Generate flutter_rust_bridge (macOS)
+        if: steps.src.outputs.present == 'true'
+        working-directory: vendor/deekx-engine/src
+        run: |
+          set -euo pipefail
+          cargo install cargo-expand --version 1.0.95 --locked
+          cargo install flutter_rust_bridge_codegen --version 1.80.1 --features uuid --locked
+          # macOS arm64 CI image is often x64 runner; still generate default bridge.
+          # Local arm64 may apply 3.44 patches separately.
+          pushd flutter && flutter pub get && popd
+          flutter_rust_bridge_codegen \
+            --rust-input ./src/flutter_ffi.rs \
+            --dart-output ./flutter/lib/generated_bridge.dart \
+            --c-output ./flutter/macos/Runner/bridge_generated.h
+          cp -f ./flutter/macos/Runner/bridge_generated.h ./flutter/ios/Runner/bridge_generated.h
+          test -f src/bridge_generated.rs
 
       - name: Setup vcpkg
         if: steps.src.outputs.present == 'true'

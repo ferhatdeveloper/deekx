@@ -18,8 +18,10 @@ release/
 # Sidecar binary (AGPL) — README kalır
 src-tauri/resources/rustdesk/rustdesk
 src-tauri/resources/rustdesk/rustdesk.exe
+# Binary sidecar (AGPL) — launch script tracked as deekx-engine.sh
 src-tauri/resources/rustdesk/deekx-engine
 src-tauri/resources/rustdesk/deekx-engine.exe
+!src-tauri/resources/rustdesk/deekx-engine.sh
 !src-tauri/resources/rustdesk/README.txt
 
 # Upstream clone (CI shallow-clone eder; git’e basılmaz)

@@ -240,6 +240,7 @@ export async function openRustDeskConnection(
 
   const launch = buildRustDeskLaunch({ mode, remoteId: id, password });
 
+  // Yalnızca Deekx sidecar CLI — rustdesk:// / sistem motoru ana ekran açar, kullanma.
   if (isTauri()) {
     try {
       const { invoke } = await import('@tauri-apps/api/core');
@@ -249,21 +250,19 @@ export async function openRustDeskConnection(
         configString: rustdeskDeployString(),
       });
       return { ok: true, via: 'sidecar' };
-    } catch {
-      try {
-        const { open } = await import('@tauri-apps/plugin-shell');
-        await open(launch.uri);
-        return { ok: true, via: 'uri' };
-      } catch {
-        return { ok: true, via: 'deekx' };
-      }
+    } catch (e) {
+      return {
+        ok: false,
+        error:
+          e instanceof Error
+            ? e.message
+            : 'Deekx motor başlatılamadı (sidecar). Ana ekran kasıtlı kapalı.',
+      };
     }
   }
 
-  try {
-    window.location.href = launch.uri;
-    return { ok: true, via: 'uri' };
-  } catch {
-    return { ok: true, via: 'deekx' };
-  }
+  return {
+    ok: false,
+    error: 'Uzak oturum yalnızca Deekx masaüstü uygulamasından (sidecar) açılır.',
+  };
 }
