@@ -1,93 +1,83 @@
 #!/usr/bin/env bash
-# Deekx Engine — branding apply stub
-# Upstream rustdesk tree must live under vendor/deekx-engine/src/
-# This script lists patch targets; automated sed/replace comes after real vendor.
-
+# Deekx Engine — user-facing branding (RustDesk → Deekx)
+# AGPL / copyright satırlarına dokunmaz; UI ve paket metadata hedeflenir.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SRC="${ROOT}/src"
 
-echo "==> Deekx Engine branding"
-echo "    root: ${ROOT}"
-echo "    src:  ${SRC}"
-echo
-
-# Treat empty / scaffold-only src (e.g. only .gitkeep) as not vendored.
-has_upstream=0
-if [[ -d "${SRC}" ]]; then
-  while IFS= read -r -d '' entry; do
-    base="$(basename "${entry}")"
-    if [[ "${base}" != ".gitkeep" && "${base}" != ".DS_Store" ]]; then
-      has_upstream=1
-      break
-    fi
-  done < <(find "${SRC}" -mindepth 1 -maxdepth 1 -print0 2>/dev/null)
+if [[ ! -f "${SRC}/Cargo.toml" ]]; then
+  echo "ERR: upstream yok: ${SRC}/Cargo.toml"
+  exit 1
 fi
 
-if [[ "${has_upstream}" -eq 0 ]]; then
-  echo "WARN: upstream henüz vendored değil (src/ boş / yalnızca scaffold)."
-  echo "      Clone örneği:"
-  echo "      git clone --depth 1 --branch master https://github.com/rustdesk/rustdesk.git \"${SRC}\""
-  echo
-  echo "Patch checklist için: ${ROOT}/BRANDING.md"
-  exit 0
+echo "==> Branding → Deekx / com.deekx.engine"
+
+# Metadata (display)
+perl -i -pe 's/^description = "RustDesk Remote Desktop"/description = "Deekx Remote Engine"/' "${SRC}/Cargo.toml" || true
+perl -i -pe 's/ProductName = "RustDesk"/ProductName = "Deekx"/g' "${SRC}/Cargo.toml" || true
+perl -i -pe 's/FileDescription = "RustDesk Remote Desktop"/FileDescription = "Deekx Remote Engine"/g' "${SRC}/Cargo.toml" || true
+perl -i -pe 's/^name = "RustDesk"/name = "Deekx"/' "${SRC}/Cargo.toml" || true
+
+if [[ -f "${SRC}/libs/portable/Cargo.toml" ]]; then
+  perl -i -pe 's/RustDesk Remote Desktop/Deekx Remote Engine/g; s/ProductName = "RustDesk"/ProductName = "Deekx"/g; s/FileDescription = "RustDesk Remote Desktop"/FileDescription = "Deekx Remote Engine"/g' \
+    "${SRC}/libs/portable/Cargo.toml"
 fi
 
-echo "Upstream bulundu. Patchlenecek aday dosyalar (varsa):"
-echo
+# Windows RC
+if [[ -f "${SRC}/flutter/windows/runner/Runner.rc" ]]; then
+  perl -i -pe 's/RustDesk Remote Desktop/Deekx Remote Engine/g; s/"ProductName", "RustDesk"/"ProductName", "Deekx"/g' \
+    "${SRC}/flutter/windows/runner/Runner.rc"
+fi
 
-# Tipik rustdesk / Flutter desktop layout — clone sonrası doğrula.
-CANDIDATES=(
-  "Cargo.toml"
-  "libs/hbb_common/Cargo.toml"
-  "flutter/pubspec.yaml"
-  "flutter/lib/main.dart"
-  "flutter/lib/desktop/pages/desktop_home_page.dart"
-  "flutter/lib/common.dart"
-  "flutter/android/app/build.gradle"
-  "flutter/android/app/src/main/AndroidManifest.xml"
-  "flutter/ios/Runner/Info.plist"
-  "flutter/macos/Runner/Info.plist"
-  "flutter/macos/Runner.xcodeproj/project.pbxproj"
-  "flutter/windows/runner/Runner.rc"
-  "flutter/windows/runner/main.cpp"
-  "flutter/linux/my_application.cc"
-  "res/*.desktop"
-  "res/vcpkg"
-)
+# Windows runner fallback display name (before get_rustdesk_app_name)
+if [[ -f "${SRC}/flutter/windows/runner/main.cpp" ]]; then
+  perl -i -pe 's/app_name = L"RustDesk"/app_name = L"Deekx"/g' \
+    "${SRC}/flutter/windows/runner/main.cpp"
+fi
 
-found=0
-missing=0
-for rel in "${CANDIDATES[@]}"; do
-  # glob support for res/*.desktop
-  matches=( "${SRC}/"${rel} )
-  for path in "${matches[@]}"; do
-    if [[ -e "${path}" ]]; then
-      echo "  [ ] ${path#${SRC}/}"
-      found=$((found + 1))
-    else
-      # only report concrete (non-glob) misses once pattern has no match
-      if [[ "${rel}" != *'*'* ]]; then
-        echo "  [-] missing: ${rel}"
-        missing=$((missing + 1))
-      fi
-    fi
-  done
+# Android / iOS labels
+if [[ -f "${SRC}/flutter/android/app/src/main/res/values/strings.xml" ]]; then
+  perl -i -pe 's/>RustDesk</>Deekx</g; s/RustDesk /Deekx /g' \
+    "${SRC}/flutter/android/app/src/main/res/values/strings.xml"
+fi
+if [[ -f "${SRC}/flutter/android/app/src/main/AndroidManifest.xml" ]]; then
+  perl -i -pe 's/android:label="RustDesk"/android:label="Deekx"/g; s/android:label="RustDesk Input"/android:label="Deekx Input"/g' \
+    "${SRC}/flutter/android/app/src/main/AndroidManifest.xml"
+fi
+if [[ -f "${SRC}/flutter/ios/Runner/Info.plist" ]]; then
+  perl -i -pe 's/<string>RustDesk<\/string>/<string>Deekx<\/string>/g' \
+    "${SRC}/flutter/ios/Runner/Info.plist"
+fi
+
+# macOS Info.plist — CFBundleDisplayName / Name if present
+if [[ -f "${SRC}/flutter/macos/Runner/Info.plist" ]]; then
+  perl -i -pe 's/<string>RustDesk<\/string>/<string>Deekx<\/string>/g' \
+    "${SRC}/flutter/macos/Runner/Info.plist"
+fi
+
+# Flutter app title constants (common patterns)
+if [[ -d "${SRC}/flutter/lib" ]]; then
+  # Only replace in dart string literals that look user-facing; keep package URLs
+  find "${SRC}/flutter/lib" -name '*.dart' -print0 | xargs -0 perl -i -pe '
+    s/"RustDesk"/"Deekx"/g;
+    s/\x27RustDesk\x27/\x27Deekx\x27/g;
+    s/RustDesk Remote Desktop/Deekx/g;
+  '
+fi
+
+# Desktop entry
+find "${SRC}" -name '*.desktop' -print0 2>/dev/null | while IFS= read -r -d '' f; do
+  perl -i -pe 's/^Name=RustDesk/Name=Deekx/; s/^Name\[.*?\]=RustDesk/Name=Deekx/' "$f" || true
 done
 
-echo
-echo "Özet: ${found} aday bulundu, ${missing} kesin path eksik."
-echo
-echo "Hedef kimlik:"
-echo "  app name:  Deekx"
-echo "  bundle id: com.deekx.engine"
-echo
-echo "Sonraki adımlar:"
-echo "  1. rg -n -i 'rustdesk' \"${SRC}\" | head -200"
-echo "  2. BRANDING.md checklist’i uygula (UI string + titles + bundle id)"
-echo "  3. İkonları ../../public/brand/deekx-mark.svg ile değiştir"
-echo "  4. Otomatik sed bu stub’a eklenecek (Faz 2)"
-echo
-echo "NOT: AGPL / LICENSE / copyright satırlarında upstream adı kalabilir."
-echo "     Kullanıcıya görünen UI’de RustDesk olmamalı."
+# Default self-host hint file for Deekx (optional override)
+mkdir -p "${ROOT}/branding"
+cat > "${ROOT}/branding/DEFAULT_SERVER.txt" <<'EOF'
+host=id.exfinpdks.com
+key=HROZ0LJA3iFUR7BfH3Yo5fDZWbJ0sUR4hjjVZT2GPW4=
+EOF
+
+echo "==> Branding uygulandı."
+echo "    Doğrulama: rg -n '\"RustDesk\"' ${SRC}/flutter/lib | head"
+echo "    AGPL dosyaları / github.com/rustdesk URL’leri bilinçli bırakılabilir."

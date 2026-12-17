@@ -18,7 +18,12 @@ release/
 # Sidecar binary (AGPL) — README kalır
 src-tauri/resources/rustdesk/rustdesk
 src-tauri/resources/rustdesk/rustdesk.exe
+src-tauri/resources/rustdesk/deekx-engine
+src-tauri/resources/rustdesk/deekx-engine.exe
 !src-tauri/resources/rustdesk/README.txt
+
+# Upstream clone (CI shallow-clone eder; git’e basılmaz)
+vendor/deekx-engine/src/
 
 # Local DB dumps (do not commit)
 db/backups/

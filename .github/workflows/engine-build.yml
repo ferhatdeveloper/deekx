@@ -1,10 +1,25 @@
-# Deekx Engine build (stub)
-# Full Flutter/Rust desktop build enables when upstream is cloned into
-# vendor/deekx-engine/src (see vendor/deekx-engine/README.md).
+# Deekx Engine — vendored upstream (RustDesk AGPL) desktop build
+# Upstream tree: vendor/deekx-engine/src (see vendor/deekx-engine/README.md)
+#
+# Soft-skip: src yoksa (yalnızca .gitkeep) job başarılı çıkar; zorunlu build için:
+#   - Repo variable: DEEKX_ENGINE_REQUIRE_SRC=true
+#   - veya workflow_dispatch input: require_src=true
+#
+# Required env / secrets when src is present (RustDesk Flutter desktop):
+#   - VCPKG_ROOT (set by lukka/run-vcpkg)
+#   - Optional: VCPKG_COMMIT_ID override (default pinned below)
+#   - Flutter 3.24.x + Rust stable + LLVM 15 (Windows)
+#   - Full upstream needs git submodules inside src/ (clone with --recursive)
+# Ref: https://github.com/rustdesk/rustdesk/blob/master/.github/workflows/flutter-build.yml
 name: Deekx Engine Build
 
 on:
   workflow_dispatch:
+    inputs:
+      require_src:
+        description: "Fail if vendor/deekx-engine/src/Cargo.toml is missing"
+        type: boolean
+        default: false
   push:
     paths:
       - "vendor/deekx-engine/**"
@@ -13,32 +28,137 @@ on:
 permissions:
   contents: read
 
+env:
+  FLUTTER_VERSION: "3.24.5"
+  # Keep in sync with upstream rustdesk flutter-build.yml when bumping.
+  VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
+  LLVM_VERSION: "15.0.6"
+  # Dispatch input wins; else repo variable; else soft-skip allowed.
+  DEEKX_ENGINE_REQUIRE_SRC: ${{ github.event.inputs.require_src || vars.DEEKX_ENGINE_REQUIRE_SRC || 'false' }}
+
 jobs:
-  windows:
-    name: deekx-engine-windows (placeholder)
+  windows-engine:
+    name: deekx-engine-windows
     runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Placeholder — build instructions
-        shell: bash
+      - name: Ensure upstream + branding
+        id: src
         run: |
           set -euo pipefail
-          echo "==> Deekx Engine Windows build (stub)"
-          echo "When upstream is present at vendor/deekx-engine/src:"
-          echo "  1. bash vendor/deekx-engine/scripts/apply-branding.sh"
-          echo "  2. Install Rust + Flutter + vcpkg (rustdesk docs)"
-          echo "  3. Build Flutter Windows release for deekx-engine"
-          echo "  4. Upload artifact named: deekx-engine-windows"
-          echo
-          if [[ -f vendor/deekx-engine/src/Cargo.toml ]]; then
-            echo "NOTE: src/ looks vendored — replace this job with real flutter build."
-          else
-            echo "NOTE: src/ empty — scaffold only; skipping real build."
+          SRC="vendor/deekx-engine/src"
+          REQUIRE="${DEEKX_ENGINE_REQUIRE_SRC:-false}"
+          echo "DEEKX_ENGINE_REQUIRE_SRC=${REQUIRE}"
+
+          if [[ ! -f "${SRC}/Cargo.toml" ]]; then
+            echo "==> Shallow clone rustdesk → ${SRC}"
+            rm -rf "${SRC}"
+            git clone --depth 1 --single-branch --branch master \
+              https://github.com/rustdesk/rustdesk.git "${SRC}"
           fi
+
+          if [[ ! -f "${SRC}/Cargo.toml" ]]; then
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::clone failed — no Cargo.toml"
+            if [[ "${REQUIRE}" == "true" ]]; then
+              exit 1
+            fi
+            exit 0
+          fi
+
+          bash vendor/deekx-engine/scripts/apply-branding.sh
+          echo "present=true" >> "$GITHUB_OUTPUT"
+
+      - name: Soft-skip placeholder artifact
+        if: steps.src.outputs.present != 'true'
+        run: |
+          set -euo pipefail
           mkdir -p artifacts
-          echo "Deekx Engine Windows placeholder $(date -u +%Y-%m-%dT%H:%M:%SZ)" > artifacts/README.txt
+          {
+            echo "Deekx Engine Windows — placeholder"
+            echo "=================================="
+            echo "upstream clone failed"
+            echo
+            echo "Soft skip succeeded. Set DEEKX_ENGINE_REQUIRE_SRC=true to fail instead."
+            date -u +%Y-%m-%dT%H:%M:%SZ
+          } > artifacts/README.txt
+
+      - name: Install Rust
+        if: steps.src.outputs.present == 'true'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install LLVM / Clang
+        if: steps.src.outputs.present == 'true'
+        uses: KyleMayes/install-llvm-action@v2
+        with:
+          version: ${{ env.LLVM_VERSION }}
+
+      - name: Install Flutter
+        if: steps.src.outputs.present == 'true'
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          architecture: x64
+          cache: true
+
+      - name: Setup vcpkg
+        if: steps.src.outputs.present == 'true'
+        uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgDirectory: C:\vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+
+      - name: Install vcpkg dependencies (x64-windows-static)
+        if: steps.src.outputs.present == 'true'
+        continue-on-error: false
+        working-directory: vendor/deekx-engine/src
+        env:
+          VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
+        run: |
+          set -euo pipefail
+          echo "VCPKG_ROOT=${VCPKG_ROOT}"
+          "$VCPKG_ROOT/vcpkg" install --triplet x64-windows-static --x-install-root="$VCPKG_ROOT/installed"
+
+      - name: Build Flutter Windows engine
+        if: steps.src.outputs.present == 'true'
+        continue-on-error: false
+        working-directory: vendor/deekx-engine/src
+        run: |
+          set -euo pipefail
+          # Pragmatic path aligned with upstream build.py (RustDesk flutter desktop).
+          # Needs recursive submodules + bridge; fails loudly if incomplete.
+          python3 ./build.py --portable --flutter --skip-portable-pack --hwcodec
+
+      - name: Stage deekx-engine.exe
+        if: steps.src.outputs.present == 'true'
+        continue-on-error: false
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $out = Join-Path $env:GITHUB_WORKSPACE "artifacts"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $release = Join-Path $env:GITHUB_WORKSPACE "vendor/deekx-engine/src/flutter/build/windows/x64/runner/Release"
+          if (-not (Test-Path $release)) {
+            throw "Flutter Windows Release folder missing: $release"
+          }
+          # Prefer branded exe name if branding renamed the binary; else rustdesk.exe.
+          $exe = Get-ChildItem -Path $release -Filter "*.exe" |
+            Where-Object { $_.Name -match '^(deekx-engine|Deekx|rustdesk)\.exe$' } |
+            Select-Object -First 1
+          if (-not $exe) {
+            $exe = Get-ChildItem -Path $release -Filter "*.exe" | Select-Object -First 1
+          }
+          if (-not $exe) { throw "No .exe found under $release" }
+          # Ship companion DLLs from Release next to the exe (sidecar runtime).
+          Copy-Item -Force -Recurse "$release\*" "$out\"
+          Copy-Item -Force $exe.FullName (Join-Path $out "deekx-engine.exe")
+          Get-ChildItem $out | Format-Table Name, Length
 
       - name: Upload artifact deekx-engine-windows
         uses: actions/upload-artifact@v4
@@ -46,32 +166,122 @@ jobs:
           name: deekx-engine-windows
           path: artifacts/
           if-no-files-found: error
+          retention-days: 30
 
-  macos:
-    name: deekx-engine-macos (placeholder)
+  macos-engine:
+    name: deekx-engine-macos
     runs-on: macos-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Placeholder — build instructions
-        shell: bash
+      - name: Ensure upstream + branding
+        id: src
         run: |
           set -euo pipefail
-          echo "==> Deekx Engine macOS build (stub)"
-          echo "When upstream is present at vendor/deekx-engine/src:"
-          echo "  1. bash vendor/deekx-engine/scripts/apply-branding.sh"
-          echo "  2. Install Rust + Flutter + Xcode deps (rustdesk docs)"
-          echo "  3. Build Flutter macOS release for deekx-engine"
-          echo "  4. Upload artifact named: deekx-engine-macos"
-          echo
-          if [[ -f vendor/deekx-engine/src/Cargo.toml ]]; then
-            echo "NOTE: src/ looks vendored — replace this job with real flutter build."
-          else
-            echo "NOTE: src/ empty — scaffold only; skipping real build."
+          SRC="vendor/deekx-engine/src"
+          REQUIRE="${DEEKX_ENGINE_REQUIRE_SRC:-false}"
+          echo "DEEKX_ENGINE_REQUIRE_SRC=${REQUIRE}"
+
+          if [[ ! -f "${SRC}/Cargo.toml" ]]; then
+            echo "==> Shallow clone rustdesk → ${SRC}"
+            rm -rf "${SRC}"
+            git clone --depth 1 --single-branch --branch master \
+              https://github.com/rustdesk/rustdesk.git "${SRC}"
           fi
+
+          if [[ ! -f "${SRC}/Cargo.toml" ]]; then
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::clone failed — no Cargo.toml"
+            if [[ "${REQUIRE}" == "true" ]]; then
+              exit 1
+            fi
+            exit 0
+          fi
+
+          bash vendor/deekx-engine/scripts/apply-branding.sh
+          echo "present=true" >> "$GITHUB_OUTPUT"
+
+      - name: Soft-skip placeholder artifact
+        if: steps.src.outputs.present != 'true'
+        run: |
+          set -euo pipefail
           mkdir -p artifacts
-          echo "Deekx Engine macOS placeholder $(date -u +%Y-%m-%dT%H:%M:%SZ)" > artifacts/README.txt
+          {
+            echo "Deekx Engine macOS — placeholder"
+            echo "================================"
+            echo "upstream clone failed"
+            echo
+            echo "Soft skip succeeded. Set DEEKX_ENGINE_REQUIRE_SRC=true to fail instead."
+            date -u +%Y-%m-%dT%H:%M:%SZ
+          } > artifacts/README.txt
+
+      - name: Install Rust
+        if: steps.src.outputs.present == 'true'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Flutter
+        if: steps.src.outputs.present == 'true'
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Setup vcpkg
+        if: steps.src.outputs.present == 'true'
+        uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+
+      - name: Install vcpkg dependencies
+        if: steps.src.outputs.present == 'true'
+        continue-on-error: false
+        working-directory: vendor/deekx-engine/src
+        run: |
+          set -euo pipefail
+          echo "VCPKG_ROOT=${VCPKG_ROOT}"
+          "$VCPKG_ROOT/vcpkg" install --x-install-root="$VCPKG_ROOT/installed"
+
+      - name: Build Flutter macOS engine
+        if: steps.src.outputs.present == 'true'
+        continue-on-error: false
+        working-directory: vendor/deekx-engine/src
+        run: |
+          set -euo pipefail
+          # Pragmatic path aligned with upstream build.py (macOS Flutter desktop).
+          ./build.py --flutter --hwcodec --unix-file-copy-paste
+
+      - name: Stage macOS app / binary
+        if: steps.src.outputs.present == 'true'
+        continue-on-error: false
+        run: |
+          set -euo pipefail
+          mkdir -p "${GITHUB_WORKSPACE}/artifacts"
+          APP_DIR="${GITHUB_WORKSPACE}/vendor/deekx-engine/src/flutter/build/macos/Build/Products/Release"
+          # Branding may rename RustDesk.app → Deekx.app
+          APP=""
+          for candidate in Deekx.app deekx-engine.app RustDesk.app; do
+            if [[ -d "${APP_DIR}/${candidate}" ]]; then
+              APP="${APP_DIR}/${candidate}"
+              break
+            fi
+          done
+          if [[ -z "${APP}" ]]; then
+            APP="$(find "${APP_DIR}" -maxdepth 1 -name '*.app' -print -quit || true)"
+          fi
+          if [[ -z "${APP}" || ! -d "${APP}" ]]; then
+            echo "::error::No .app found under ${APP_DIR}"
+            exit 1
+          fi
+          ditto "${APP}" "${GITHUB_WORKSPACE}/artifacts/$(basename "${APP}")"
+          # Convenience binary copy for sidecar packaging notes
+          MACOS_BIN="$(find "${APP}/Contents/MacOS" -type f -perm +111 | head -1 || true)"
+          if [[ -n "${MACOS_BIN}" ]]; then
+            cp -f "${MACOS_BIN}" "${GITHUB_WORKSPACE}/artifacts/deekx-engine"
+            chmod +x "${GITHUB_WORKSPACE}/artifacts/deekx-engine"
+          fi
+          ls -la "${GITHUB_WORKSPACE}/artifacts/"
 
       - name: Upload artifact deekx-engine-macos
         uses: actions/upload-artifact@v4
@@ -79,3 +289,4 @@ jobs:
           name: deekx-engine-macos
           path: artifacts/
           if-no-files-found: error
+          retention-days: 30

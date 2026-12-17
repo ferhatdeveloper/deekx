@@ -7,7 +7,7 @@ Alpemix benzeri **uzak destek istemcisi** — hibrit **Deekx motor** (uzak motor
 - **Talepler** — müşteri bağlantı talepleri; sürekli erişim parolası
 - **Bağlantı ekranı** — Bekle|Kur, oturum tipi, Geçmiş, CRM, Motor (QR / deploy)
 - **CRM** — giriş sonrası firma seçimi + uzak destek kaydı
-- **Motor** — masaüstü sidecar CLI; mobil deep link + uzak motor uygulaması
+- **Motor** — Deekx Engine sidecar (`vendor/deekx-engine`, AGPL); mobil deep link + uzak motor uygulaması. UI’da yalnızca **Deekx**; binary → `src-tauri/resources/rustdesk/deekx-engine[.exe]` (`scripts/fetch-engine-artifact.sh`)
 
 Detay: [`docs/DEEKX_ENGINE.md`](docs/DEEKX_ENGINE.md) · Üretim cutover: [`docs/GO_LIVE.md`](docs/GO_LIVE.md)
 
@@ -62,7 +62,7 @@ SaaS: [`docs/MERKEZ_SAAS.md`](docs/MERKEZ_SAAS.md) — CRM zorunlu değil.
 
 ## AGPL
 
-Uzak motor upstream’i AGPL-3.0 (RustDesk). Sidecar dağıtımında kaynak bildirimi gerekir — `docs/DEEKX_ENGINE.md`.
+Uzak motor upstream’i AGPL-3.0 (RustDesk). Sidecar dağıtımında kaynak erişimi: `vendor/deekx-engine/` + [`LICENSE`](vendor/deekx-engine/LICENSE) — özet: `docs/DEEKX_ENGINE.md`.
 
 ## Marka
 

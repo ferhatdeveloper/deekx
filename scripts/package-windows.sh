@@ -54,18 +54,44 @@ Go-live smoke checklist (paket sonrası)
 EOF
 
 # Opsiyonel: dışarıdan verilen binary (yeni + geriye dönük env)
+# DEEKX_ENGINE_SRC: dosya yolu VEYA engine-build artifact dizini
+#   (içinde deekx-engine.exe / rustdesk.exe / Deekx.exe aranır)
 ENGINE_SRC="${DEEKX_ENGINE_SRC:-${DEEKX_RUSTDESK_SRC:-}}"
-if [[ -n "$ENGINE_SRC" && -f "$ENGINE_SRC" ]]; then
-  cp -f "$ENGINE_SRC" "$RES_RD/deekx-engine.exe"
-  # Geriye dönük dosya adı — mevcut Tauri resolver rustdesk.exe arar
-  cp -f "$ENGINE_SRC" "$RES_RD/rustdesk.exe"
-  echo "Sidecar kopyalandı: $RES_RD/deekx-engine.exe (+ rustdesk.exe uyumluluk)"
+resolve_engine_file() {
+  local src="$1"
+  if [[ -f "$src" ]]; then
+    echo "$src"
+    return 0
+  fi
+  if [[ -d "$src" ]]; then
+    local cand
+    for cand in deekx-engine.exe Deekx.exe rustdesk.exe; do
+      if [[ -f "$src/$cand" ]]; then
+        echo "$src/$cand"
+        return 0
+      fi
+    done
+  fi
+  return 1
+}
+
+if [[ -n "$ENGINE_SRC" ]]; then
+  ENGINE_FILE="$(resolve_engine_file "$ENGINE_SRC" || true)"
+  if [[ -n "${ENGINE_FILE:-}" && -f "$ENGINE_FILE" ]]; then
+    cp -f "$ENGINE_FILE" "$RES_RD/deekx-engine.exe"
+    # Geriye dönük dosya adı — mevcut Tauri resolver rustdesk.exe arar
+    cp -f "$ENGINE_FILE" "$RES_RD/rustdesk.exe"
+    echo "Sidecar kopyalandı: $RES_RD/deekx-engine.exe (+ rustdesk.exe uyumluluk) ← $ENGINE_FILE"
+  else
+    echo "UYARI: DEEKX_ENGINE_SRC=$ENGINE_SRC — deekx-engine.exe bulunamadı"
+  fi
 fi
 
 if [[ -f "$RES_RD/deekx-engine.exe" || -f "$RES_RD/rustdesk.exe" ]]; then
   echo "Sidecar mevcut: $RES_RD/deekx-engine.exe veya rustdesk.exe"
 else
-  echo "UYARI: deekx-engine.exe yok — Tauri build PATH/env ile çalışır; paket için binary ekleyin."
+  echo "UYARI: deekx-engine.exe yok — CI artifact: Actions → Deekx Engine Build → deekx-engine-windows"
+  echo "  DEEKX_ENGINE_SRC=/path/to/deekx-engine.exe npm run package:windows"
 fi
 
 BUNDLE="$ROOT/src-tauri/target/release/bundle"

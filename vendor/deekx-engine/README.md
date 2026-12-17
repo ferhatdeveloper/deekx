@@ -13,6 +13,7 @@
 ```text
 vendor/deekx-engine/
 ├── README.md              ← bu dosya
+├── LICENSE                ← AGPL-3.0 notice + kaynak erişim yolu
 ├── BRANDING.md            ← patch checklist
 ├── .gitignore
 ├── scripts/
@@ -42,7 +43,7 @@ Detaylı checklist: [`BRANDING.md`](./BRANDING.md).
 
 ## Lisans
 
-Upstream AGPL-3.0 koşulları geçerlidir. Deekx Engine dağıtımlarında kaynak erişimi ve lisans metni korunmalıdır. Binary’ler git’e commit edilmez.
+Upstream AGPL-3.0 koşulları geçerlidir — bkz. [`LICENSE`](./LICENSE). Dağıtılan binary’ler için kaynak: bu dizin + [`docs/DEEKX_ENGINE.md`](../../docs/DEEKX_ENGINE.md). Binary’ler git’e commit edilmez.
 
 ## CI
 
@@ -51,5 +52,7 @@ Tam Flutter / Rust masaüstü build, `src/` doldurulduktan sonra etkinleştirili
 
 ## İlişkili dokümanlar (ana repo)
 
+- [`docs/DEEKX_ENGINE.md`](../../docs/DEEKX_ENGINE.md) — motor mimarisi + AGPL + branding changelog
 - [`docs/RUSTDESK_ENGINE.md`](../../docs/RUSTDESK_ENGINE.md) — hibrit sidecar mimarisi
+- [`scripts/fetch-engine-artifact.sh`](../../scripts/fetch-engine-artifact.sh) — GHA artifact → resources
 - [`branding/BRAND.md`](../../branding/BRAND.md) — Deekx görsel kimlik

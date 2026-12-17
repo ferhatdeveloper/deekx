@@ -1,2 +1,0 @@
-# Upstream clone target. Keep this directory empty in git until rustdesk is vendored.
-# See ../README.md for shallow clone instructions.

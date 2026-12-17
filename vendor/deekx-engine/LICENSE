@@ -1,0 +1,32 @@
+Deekx Engine — AGPL-3.0 notice
+==============================
+
+This directory contains (or will contain) a branded fork of the remote
+desktop engine based on RustDesk.
+
+Upstream project
+  Name:    RustDesk
+  Source:  https://github.com/rustdesk/rustdesk
+  License: GNU Affero General Public License v3.0 (AGPL-3.0)
+
+Full license text
+  https://www.gnu.org/licenses/agpl-3.0.html
+  (also shipped as LICENSE in the upstream repository)
+
+Fork path in this repository
+  vendor/deekx-engine/
+
+Source access for distributed binaries
+  Corresponding source for any Deekx Engine binary you distribute is
+  available from this repository path (vendor/deekx-engine), including
+  branding patches documented in BRANDING.md and docs/DEEKX_ENGINE.md.
+  Upstream source remains available at the URL above.
+
+User-facing product name
+  Deekx — the RustDesk trademark is not used in the UI. AGPL and
+  copyright attributions in license/notice files may retain the
+  upstream project name.
+
+Copyright in upstream code remains with the respective RustDesk /
+upstream contributors. Deekx branding and integration changes are
+additional contributions under the same AGPL-3.0 terms where applicable.

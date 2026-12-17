@@ -2,7 +2,25 @@
 
 Deekx, Alpemix-benzeri UI’dır. Uzak oturum motoru **Deekx Engine**’dir (kullanıcıya gösterilen ad).
 
-Teknik olarak motor, [RustDesk](https://github.com/rustdesk/rustdesk) AGPL-3.0 upstream’ine dayanır; dağıtımda kaynak bildirimi ve AGPL yükümlülükleri geçerlidir. Ürün adı **Deekx** — kullanıcıya “RustDesk” markası gösterilmez.
+| | |
+| --- | --- |
+| **Upstream** | [rustdesk/rustdesk](https://github.com/rustdesk/rustdesk) — **AGPL-3.0** |
+| **Fork path** | [`vendor/deekx-engine`](../vendor/deekx-engine/) (markalı fork scaffold; kaynak `src/` altında) |
+| **User-facing name** | **Deekx** — UI, pencere başlığı, paket ve splash’te RustDesk markası yok |
+| **License notice** | [`vendor/deekx-engine/LICENSE`](../vendor/deekx-engine/LICENSE) |
+
+Teknik olarak motor RustDesk AGPL-3.0 upstream’ine dayanır; dağıtımda kaynak bildirimi ve AGPL yükümlülükleri geçerlidir. Ürün adı **Deekx** — kullanıcıya “RustDesk” markası gösterilmez.
+
+## Source access (dağıtılan binary’ler)
+
+AGPL-3.0 gereği, Deekx Engine binary’si dağıtıldığında karşılık gelen kaynak erişimi sağlanmalıdır:
+
+1. Bu depodaki fork yolu: **`vendor/deekx-engine/`** (branding patch’ler + LICENSE)
+2. Upstream kaynak: https://github.com/rustdesk/rustdesk (AGPL-3.0)
+3. Lisans metni / kısa notice: [`vendor/deekx-engine/LICENSE`](../vendor/deekx-engine/LICENSE)
+4. Tam AGPL metni: https://www.gnu.org/licenses/agpl-3.0.html
+
+Binary’yi git’e commit etmeyin. Sidecar yerleştirme: `src-tauri/resources/rustdesk/deekx-engine[.exe]` — bkz. [`scripts/fetch-engine-artifact.sh`](../scripts/fetch-engine-artifact.sh).
 
 ## Mimari
 
@@ -56,6 +74,8 @@ cp /path/to/deekx-engine.exe src-tauri/resources/rustdesk/deekx-engine.exe
 npm run tauri:build
 # veya
 DEEKX_ENGINE_SRC=/path/to/deekx-engine.exe npm run package:windows
+# veya GHA artifact:
+./scripts/fetch-engine-artifact.sh --run-id <id>
 ```
 
 Binary’yi git’e commit etmeyin (AGPL + boyut). CI’da opsiyonel artifact: `DEEKX_ENGINE_ARTIFACT` (bkz. `.github/workflows/build.yml`).
@@ -64,11 +84,24 @@ Binary’yi git’e commit etmeyin (AGPL + boyut). CI’da opsiyonel artifact: `
 
 Upstream motor **RustDesk** AGPL-3.0. Sidecar olarak dağıtırken:
 
-- Kaynak / upstream bildirimi (bu dosya + README)
+- Kaynak / upstream bildirimi (bu dosya + `vendor/deekx-engine/LICENSE` + README)
 - Kullanıcıya ürün adı Deekx; teknik dokümanda AGPL upstream açık olsun
-- Değiştirilmiş motor dağıtıyorsanız AGPL kaynak yükümlülüğü sizin
+- Değiştirilmiş motor dağıtıyorsanız AGPL kaynak yükümlülüğü sizin (`vendor/deekx-engine` + bu repo)
 
 Deekx UI kodu ayrı; motor binary’si upstream’den (veya markalı fork’tan) alınır.
+
+## Changelog — branding patches
+
+Upstream vendored olduktan sonra uygulanan markalama değişiklikleri burada özetlenir. Detaylı checklist: [`vendor/deekx-engine/BRANDING.md`](../vendor/deekx-engine/BRANDING.md). Script: `vendor/deekx-engine/scripts/apply-branding.sh`.
+
+| Tarih | Not |
+| --- | --- |
+| (scaffold) | Fork path `vendor/deekx-engine` oluşturuldu; `src/` henüz clone edilmedi |
+| (plan) | UI / paket / splash: RustDesk → **Deekx**; bundle id `com.deekx.engine` |
+| (plan) | AGPL LICENSE notice + kaynak erişim yolu bu dokümanda sabitlendi |
+| (plan) | Sidecar artifact adı: `deekx-engine` / `deekx-engine.exe` |
+
+Patch uygulandıkça bu tabloya satır ekleyin (tarih + kısa özet). AGPL / copyright satırlarında upstream adı korunabilir.
 
 ## Go-live smoke checklist
 
@@ -85,4 +118,4 @@ Yeni sunucu kurulmaz. Mevcut Dokploy hbbs/hbbr (`id.exfinpdks.com`) + EXFIN CRM 
 
 ## Fork yolu (Faz 2)
 
-White-label Flutter istemci → tek Deekx mobil/masaüstü. Sidecar CLI yüzeyi aynı kalır; spawn yerine gömülü API’ye geçilir.
+White-label Flutter istemci → tek Deekx mobil/masaüstü. Sidecar CLI yüzeyi aynı kalır; spawn yerine gömülü API’ye geçilir. Kaynak: `vendor/deekx-engine/src` (upstream clone + branding).

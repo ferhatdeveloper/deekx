@@ -41,9 +41,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Optional: download branded Deekx Engine sidecar into resources.
-      # Set repo variable DEEKX_ENGINE_ARTIFACT to a download URL to enable; leave unset → skipped.
-      # Or flip to `if: false` permanently while prototyping. Build works without the binary.
+      # Optional Deekx Engine sidecar (deekx-engine.exe) → src-tauri/resources/rustdesk/
+      #
+      # Preferred source: workflow "Deekx Engine Build" (engine-build.yml) artifact
+      #   name: deekx-engine-windows  (contains deekx-engine.exe after a real upstream build)
+      # Host that file (GitHub Release asset, CDN, etc.) and set repo variable:
+      #   DEEKX_ENGINE_ARTIFACT = https://…/deekx-engine.exe
+      # Leave unset → step skipped; Tauri Windows build still succeeds without the sidecar.
+      #
+      # Manual: Actions → Deekx Engine Build → download deekx-engine-windows →
+      #   DEEKX_ENGINE_SRC=./deekx-engine.exe npm run package:windows
       - name: Download deekx-engine sidecar (optional)
         if: ${{ vars.DEEKX_ENGINE_ARTIFACT != '' }}
         shell: bash
