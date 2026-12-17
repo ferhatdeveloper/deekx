@@ -6,6 +6,11 @@ import {
   RUSTDESK_PUB_KEY,
   rustdeskDeployString,
 } from './config';
+import {
+  getOrCreateLocalPassword,
+  setLocalId,
+  setLocalPassword,
+} from './localSession';
 
 /** RustDesk oturum tipleri (CLI + deep link). */
 export type SessionMode =
@@ -153,6 +158,58 @@ export async function fetchRustDeskId(): Promise<{
       error: e instanceof Error ? e.message : 'RustDesk ID alınamadı',
     };
   }
+}
+
+/** Motoru arka planda ayağa kaldır + self-host config uygula. */
+export async function ensureRustDeskEngine(): Promise<{ ok: boolean; error?: string }> {
+  if (!isTauri()) return { ok: false, error: 'Masaüstü gerekli' };
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('launch_rustdesk', {
+      args: [] as string[],
+      applyConfig: true,
+      configString: rustdeskDeployString(),
+    });
+    return { ok: true };
+  } catch (e) {
+    return {
+      ok: false,
+      error: e instanceof Error ? e.message : 'RustDesk başlatılamadı',
+    };
+  }
+}
+
+/**
+ * Deekx ID = RustDesk peer ID (ID sunucusuna kayıtlı).
+ * Parolayı da motora yazar (sürekli erişim).
+ */
+export async function syncIdFromRustDeskEngine(): Promise<{
+  ok: boolean;
+  id?: string;
+  error?: string;
+}> {
+  if (!isTauri()) {
+    return { ok: false, error: 'Motor yalnızca masaüstünde' };
+  }
+  await ensureRustDeskEngine();
+  // hbbs kaydı için kısa bekleme
+  await new Promise((r) => setTimeout(r, 800));
+  const got = await fetchRustDeskId();
+  if (!got.ok || !got.id) {
+    return {
+      ok: false,
+      error: got.error || 'RustDesk ID alınamadı — motor kurulu mu?',
+    };
+  }
+  const id = setLocalId(got.id);
+  const pw = getOrCreateLocalPassword();
+  setLocalPassword(pw);
+  const setPw = await setRustDeskPassword(pw);
+  if (!setPw.ok) {
+    // ID yine de geçerli; parola uyarısı üst katmanda
+    return { ok: true, id, error: setPw.error };
+  }
+  return { ok: true, id };
 }
 
 /** Kalıcı RustDesk parolası (`--password`). */

@@ -5,7 +5,6 @@ import {
   getOrCreateLocalPassword,
   newRequestId,
   publishIncoming,
-  regenerateLocalId,
   regenerateLocalPassword,
   setLocalPassword,
   subscribeIncoming,
@@ -20,7 +19,11 @@ import {
 } from '../lib/lanDiscovery';
 import { pushConnectionHistory } from '../lib/connectionHistory';
 import { createCrmConnectionRecord, type CrmCustomer } from '../lib/crmApi';
-import type { SessionMode } from '../lib/rustdesk';
+import {
+  syncIdFromRustDeskEngine,
+  setRustDeskPassword,
+  type SessionMode,
+} from '../lib/rustdesk';
 
 type Props = {
   onDirectConnect: (id: string, password: string, mode: SessionMode) => void;
@@ -46,13 +49,40 @@ export function ConnectionHub({
   const [waitingAccept, setWaitingAccept] = useState<string | null>(null);
   const [lanPeers, setLanPeers] = useState<LanPeer[]>([]);
   const [lanStatus, setLanStatus] = useState<'off' | 'on' | 'err'>('off');
+  const [engineSyncing, setEngineSyncing] = useState(false);
   const [wide, setWide] = useState(
     () => typeof window !== 'undefined' && window.matchMedia('(min-width: 720px)').matches
   );
 
+  /** Deekx ID = RustDesk peer ID (sunucuya kayıtlı). */
+  const syncEngineId = async (silent = false) => {
+    setEngineSyncing(true);
+    try {
+      const r = await syncIdFromRustDeskEngine();
+      if (r.ok && r.id) {
+        setMyId(r.id);
+        setMyPass(getOrCreateLocalPassword());
+        if (!silent) {
+          onToast(
+            r.error
+              ? `ID senkron · parola motora yazılamadı: ${r.error}`
+              : 'Deekx ID motor ile senkron'
+          );
+        }
+        return;
+      }
+      setMyId(getOrCreateLocalId());
+      setMyPass(getOrCreateLocalPassword());
+      if (!silent) onToast(r.error || 'Motor ID alınamadı — yerel ID kullanılıyor');
+    } finally {
+      setEngineSyncing(false);
+    }
+  };
+
   useEffect(() => {
-    setMyId(getOrCreateLocalId());
     setMyPass(getOrCreateLocalPassword());
+    void syncEngineId(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -158,15 +188,19 @@ export function ConnectionHub({
   };
 
   const refreshId = () => {
-    const id = regenerateLocalId();
-    setMyId(id);
-    onToast('Yeni Deekx ID oluşturuldu');
+    void syncEngineId(false);
   };
 
   const refreshPass = () => {
     const pw = regenerateLocalPassword();
     setMyPass(pw);
-    onToast('Yeni Deekx parola oluşturuldu');
+    void setRustDeskPassword(pw).then((r) => {
+      onToast(
+        r.ok
+          ? 'Yeni parola oluşturuldu (motora yazıldı)'
+          : `Parola kaydedildi · motor: ${r.error || 'yazılamadı'}`
+      );
+    });
   };
 
   const savePass = () => {
@@ -177,7 +211,11 @@ export function ConnectionHub({
     }
     setLocalPassword(pw);
     setMyPass(pw);
-    onToast('Deekx parola kaydedildi');
+    void setRustDeskPassword(pw).then((r) => {
+      onToast(
+        r.ok ? 'Parola kaydedildi (motor)' : `Parola kaydedildi · motor: ${r.error || 'yazılamadı'}`
+      );
+    });
   };
 
   const establish = () => {
@@ -240,14 +278,21 @@ export function ConnectionHub({
             <span style={liveDot} />
             Bağlantı bekle
           </div>
-          <p style={colHint}>Deekx ID ve parolanızı yetkiliye iletin.</p>
+          <p style={colHint}>
+            ID RustDesk motorundan gelir (sunucuya kayıtlı). Karşı tarafa ID + parolayı iletin.
+          </p>
 
           <div style={idPanel}>
             <div style={idPanelTop}>
-              <span style={flatLabel}>Deekx ID</span>
+              <span style={flatLabel}>Deekx ID (motor)</span>
               <div style={{ display: 'flex', gap: 6 }}>
-                <button type="button" onClick={refreshId} style={copyMini}>
-                  Yenile
+                <button
+                  type="button"
+                  onClick={refreshId}
+                  disabled={engineSyncing}
+                  style={copyMini}
+                >
+                  {engineSyncing ? 'Senkron…' : 'Yenile'}
                 </button>
                 <button
                   type="button"

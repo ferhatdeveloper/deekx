@@ -38,15 +38,24 @@ export function getOrCreateLocalId(): string {
   }
 }
 
-/** Yeni Deekx ID üret (eski kaydı değiştirir). */
-export function regenerateLocalId(): string {
-  const id = generateId();
+/** Motor / elle ID yaz (boşluksuz rakam). */
+export function setLocalId(id: string): string {
+  const clean = id.replace(/\D/g, '');
+  if (clean.length < 6) return getOrCreateLocalId();
   try {
-    localStorage.setItem(ID_KEY, id);
+    localStorage.setItem(ID_KEY, clean);
   } catch {
     /* ignore */
   }
-  return id;
+  return clean;
+}
+
+/**
+ * Yerel rastgele ID — yalnızca motor yokken.
+ * Gerçek bağlantı için motor ID kullanın (`syncIdFromRustDeskEngine`).
+ */
+export function regenerateLocalId(): string {
+  return setLocalId(generateId());
 }
 
 export function formatSessionId(id: string): string {
