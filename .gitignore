@@ -2,7 +2,9 @@ node_modules
 dist
 dist-ssr
 *.local
+.env
 .DS_Store
+release/
 src-tauri/target
 src-tauri/gen
 src-tauri/WixTools
