@@ -1,9 +1,11 @@
 #!/bin/bash
 # Headless Deekx Engine launcher — no home UI. Deekx host must always pass CLI args.
 set -euo pipefail
-APP="${DEEKX_ENGINE_APP:-/Users/ferhatnas/Library/Application Support/com.deekx.desktop/engine/DeekxEngine.app}"
+DEFAULT_APP="${HOME}/Library/Application Support/com.deekx.desktop/engine/DeekxEngine.app"
+APP="${DEEKX_ENGINE_APP:-$DEFAULT_APP}"
 BIN="$APP/Contents/MacOS/RustDesk"
 [[ -x "$BIN" ]] || BIN="$APP/Contents/MacOS/Deekx"
+[[ -x "$BIN" ]] || BIN="$APP/Contents/MacOS/deekx-engine"
 if [[ ! -x "$BIN" ]]; then
   echo "Deekx Engine bulunamadı: $APP" >&2
   exit 1
