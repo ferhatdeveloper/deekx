@@ -19,14 +19,17 @@ export function TenantSwitcher({
   const [creating, setCreating] = useState(false);
   const isFooter = variant === 'footer';
 
+  if (!fromCrm && tenants.length === 0) {
+    return null;
+  }
+
   return (
     <>
       <div style={{ position: 'relative' }}>
         <button
           type="button"
           title="Kiracı değiştir"
-          onClick={() => setOpen((v) => !v)}
-          style={{
+          onClick={() => setOpen((v) => !v)}          style={{
             display: 'flex',
             alignItems: 'center',
             gap: 6,

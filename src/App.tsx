@@ -4,6 +4,7 @@ import { ChatWindow } from './components/ChatWindow';
 import { OfferAcceptModal } from './components/OfferAcceptModal';
 import { ConnectIdDialog } from './components/ConnectIdDialog';
 import { ContextMenu, type MenuItem } from './components/ContextMenu';
+import { ConfirmDialog } from './components/ConfirmDialog';
 import { FormDialog, type Field } from './components/FormDialog';
 import { Toast } from './components/Toast';
 import { StatusDot } from './components/StatusDot';
@@ -13,7 +14,7 @@ import { RecordingBar } from './components/RecordingBar';
 import { TenantSwitcher } from './components/TenantSwitcher';
 import { ConnectionScreen } from './components/ConnectionScreen';
 import { IncomingAcceptDialog } from './components/IncomingAcceptDialog';
-import { SELF_USER } from './data/seed';
+import { SessionWindow } from './components/SessionWindow';
 import type { ChatMessage, Contact, ContactGroup, OfferKind, Presence } from './data/types';
 import {
   createRequest,
@@ -23,27 +24,47 @@ import {
   updateRequestStatus,
   type ConnectionRequest,
 } from './data/requests';
-import { APP_NAME, APP_VERSION, ONLINE_LIMIT } from './lib/config';
+import { APP_NAME, APP_VERSION } from './lib/config';
 import { openRustDeskConnection, type SessionMode } from './lib/rustdesk';
+import { openSessionWindow } from './lib/openSessionWindow';
 import {
   getAutoRecordPref,
   startSessionRecording,
   stopSessionRecording,
 } from './lib/sessionRecorder';
-import { isCrmLoggedIn } from './lib/crmApi';
+import { crmLogout, getCrmSession, isCrmLoggedIn } from './lib/crmApi';
+import {
+  canManageDeekxUsers,
+  deekxCreateUser,
+  deekxUpdateUser,
+} from './lib/merkezApi';
 import { startGuestSession, stopGuestSession } from './lib/guestSession';
 import { GuestSessionBanner } from './components/GuestSessionBanner';
 import { loadGroups, saveGroups, uid } from './lib/storage';
 import type { IncomingConnectMsg } from './lib/localSession';
 import {
   getOrCreateLocalId,
-  getLocalPassword,
+  getOrCreateLocalPassword,
   subscribeIncoming,
 } from './lib/localSession';
 import { useTenant } from './saas/TenantContext';
 
 type Tab = 'list' | 'messages' | 'requests';
 type AppMode = 'tech' | 'client';
+/** Bağlantı kabuğu / Listem / ayrı oturum penceresi. */
+type ShellView = 'connect' | 'app' | 'session';
+
+function shellFromUrl(): ShellView {
+  try {
+    const p = new URLSearchParams(window.location.search);
+    if (p.get('shell') === 'session') return 'session';
+  } catch {
+    /* ignore */
+  }
+  // Oturum açıksa Listem; değilse bağlantı ekranı
+  if (isCrmLoggedIn()) return 'app';
+  return 'connect';
+}
 
 type Ctx =
   | { kind: 'contact'; contact: Contact; groupId: string; x: number; y: number }
@@ -81,13 +102,6 @@ function nowLabel() {
   return new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
 }
 
-function countOnline(groups: ContactGroup[]) {
-  return groups.reduce(
-    (n, g) => n + g.contacts.filter((c) => c.presence !== 'offline').length,
-    0
-  );
-}
-
 function initialMode(): AppMode {
   try {
     return new URLSearchParams(window.location.search).get('mode') === 'client'
@@ -99,8 +113,34 @@ function initialMode(): AppMode {
 }
 
 export default function App() {
-  const { tenant } = useTenant();
+  const { tenant, refresh: refreshTenant } = useTenant();
   const [mode, setMode] = useState<AppMode>(() => initialMode());
+  const [shell, setShell] = useState<ShellView>(() => shellFromUrl());
+  const sessionPeer = useMemo(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('peer') || '';
+    } catch {
+      return '';
+    }
+  }, []);
+  const sessionMode = useMemo((): SessionMode => {
+    try {
+      const m = new URLSearchParams(window.location.search).get('mode');
+      if (
+        m === 'view' ||
+        m === 'file' ||
+        m === 'terminal' ||
+        m === 'portForward' ||
+        m === 'camera' ||
+        m === 'rdp'
+      ) {
+        return m;
+      }
+    } catch {
+      /* ignore */
+    }
+    return 'control';
+  }, []);
   const [tab, setTab] = useState<Tab>('list');
   const [groups, setGroups] = useState<ContactGroup[]>(() => loadGroups());
   const [requests, setRequests] = useState<ConnectionRequest[]>(() => loadRequests());
@@ -116,11 +156,25 @@ export default function App() {
   } | null>(null);
   const [ctx, setCtx] = useState<Ctx | null>(null);
   const [form, setForm] = useState<FormMode | null>(null);
+  const [confirm, setConfirm] = useState<{
+    title: string;
+    message: string;
+    confirmLabel?: string;
+    onYes: () => void;
+  } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [incoming, setIncoming] = useState<IncomingConnectMsg | null>(null);
-  const [connectScreen, setConnectScreen] = useState(false);
+  const [authTick, setAuthTick] = useState(0);
   const clearToast = useCallback(() => setToast(null), []);
-  const mySessionId = useMemo(() => getOrCreateLocalId(), []);
+  const mySessionId = useMemo(() => {
+    getOrCreateLocalPassword();
+    return getOrCreateLocalId();
+  }, []);
+  const session = useMemo(() => getCrmSession(), [authTick, shell]);
+  const selfName =
+    session?.user.ad_soyad?.trim() ||
+    session?.user.kullanici_adi?.trim() ||
+    '';
 
   useEffect(() => {
     saveGroups(groups);
@@ -149,12 +203,59 @@ export default function App() {
     });
   }, [mySessionId]);
 
+  useEffect(() => {
+    const sync = () => {
+      setAuthTick((n) => n + 1);
+      refreshTenant();
+      if (!isCrmLoggedIn()) {
+        setShell('connect');
+        setGroups(loadGroups());
+      } else {
+        setGroups(loadGroups());
+      }
+    };
+    window.addEventListener('deekx-crm-session', sync);
+    return () => window.removeEventListener('deekx-crm-session', sync);
+  }, [refreshTenant]);
+
+  // Firma girişi yoksa Listem’e izin yok
+  useEffect(() => {
+    if (shell === 'app' && !isCrmLoggedIn()) {
+      setShell('connect');
+    }
+  }, [shell, authTick]);
+
+  /** Listem = Alpemix dar pencere; Bağlan = geniş hub. */
+  useEffect(() => {
+    if (shell === 'session') return;
+    if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const { getCurrentWindow } = await import('@tauri-apps/api/window');
+        const { LogicalSize } = await import('@tauri-apps/api/dpi');
+        if (cancelled) return;
+        const win = getCurrentWindow();
+        if (shell === 'app') {
+          await win.setSize(new LogicalSize(380, 720));
+          await win.setMinSize(new LogicalSize(340, 560));
+        } else {
+          await win.setSize(new LogicalSize(880, 640));
+          await win.setMinSize(new LogicalSize(720, 520));
+        }
+      } catch {
+        /* ignore */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [shell]);
+
   const waitingCount = useMemo(
     () => requests.filter((r) => r.status === 'waiting').length,
     [requests]
   );
-
-  const onlineCount = useMemo(() => countOnline(groups), [groups]);
 
   const unreadInbox = useMemo(() => {
     return groups.flatMap((g) =>
@@ -252,30 +353,33 @@ export default function App() {
   ) => {
     setConnectDlg(null);
 
-    // Hedef bu cihaz + şifre girilmişse yerel parola ile doğrula
-    const localPw = getLocalPassword();
-    if (password && id === mySessionId && localPw && password !== localPw) {
-      setToast('Parola hatalı');
+    const clean = id.replace(/\s+/g, '');
+    if (clean && mySessionId && clean === mySessionId) {
+      setToast('Kendi cihazınıza bağlanamazsınız');
       return;
     }
 
-    const result = await openRustDeskConnection(id, password || undefined, mode);
-    if (!result.ok) {
-      setToast(result.error || 'Bağlantı açılamadı');
+    // Önce ayrı oturum penceresi (Mac/Windows native)
+    const win = await openSessionWindow({ peerId: id, mode, password });
+    if (!win.ok && win.via === 'window') {
+      setToast(win.error || 'Oturum penceresi açılamadı');
       return;
     }
+
+    // Opsiyonel motor (yoksa sorun değil)
+    void openRustDeskConnection(id, password || undefined, mode);
 
     const guest = !isCrmLoggedIn();
     if (guest) {
       startGuestSession(() => {
         void stopSessionRecording();
         setToast('Loginsiz süre doldu (3 dk) — bağlantı sonlandı. Firma girişi ile sınırsız.');
-        setConnectScreen(true);
+        setShell('connect');
       });
-      setToast(`Bağlanılıyor → ${id} · loginsiz 3 dk`);
+      setToast(`Oturum açıldı → ${id} · loginsiz 3 dk`);
     } else {
       stopGuestSession(false);
-      setToast(password ? `${mode} → ${id}` : `Bağlantı açılıyor (${mode}) → ${id}`);
+      setToast(password ? `${mode} → ${id}` : `Oturum açıldı (${mode}) → ${id}`);
     }
 
     if (getAutoRecordPref()) {
@@ -290,7 +394,7 @@ export default function App() {
     }
   };
 
-  const deleteContact = (contactId: string, groupId: string) => {
+  const removeContactLocal = (contactId: string, groupId: string) => {
     updateGroups((gs) =>
       gs.map((g) =>
         g.id === groupId
@@ -299,7 +403,25 @@ export default function App() {
       )
     );
     if (active?.id === contactId) setActive(null);
-    setToast('Kullanıcı silindi');
+  };
+
+  const deleteContact = (contact: Contact, groupId: string) => {
+    void (async () => {
+      if (contact.deekxUserId && canManageDeekxUsers()) {
+        try {
+          await deekxUpdateUser({ userId: contact.deekxUserId, aktif: false });
+        } catch (e) {
+          setToast(e instanceof Error ? e.message : 'Merkez silme başarısız');
+          return;
+        }
+      }
+      removeContactLocal(contact.id, groupId);
+      setToast(
+        contact.loginUsername
+          ? `${contact.name} silindi (login kapatıldı)`
+          : 'Kullanıcı silindi'
+      );
+    })();
   };
 
   const deleteGroup = (groupId: string) => {
@@ -393,9 +515,12 @@ export default function App() {
           label: 'Grubu ve kullanıcıları sil',
           danger: true,
           onClick: () => {
-            if (window.confirm(`“${g.name}” grubu ve ${g.contacts.length} kullanıcı silinsin mi?`)) {
-              deleteGroup(g.id);
-            }
+            setConfirm({
+              title: 'Grubu sil',
+              message: `“${g.name}” grubu ve ${g.contacts.length} kullanıcı silinsin mi?`,
+              confirmLabel: 'Sil',
+              onYes: () => deleteGroup(g.id),
+            });
           },
         },
       ];
@@ -456,7 +581,14 @@ export default function App() {
         label: 'Kullanıcıyı sil',
         danger: true,
         onClick: () => {
-          if (window.confirm(`“${c.name}” silinsin mi?`)) deleteContact(c.id, gid);
+          setConfirm({
+            title: 'Kullanıcıyı sil',
+            message: c.loginUsername
+              ? `“${c.name}” (${c.loginUsername}) listeden ve login’den kaldırılsın mı?`
+              : `“${c.name}” silinsin mi?`,
+            confirmLabel: 'Sil',
+            onYes: () => deleteContact(c, gid),
+          });
         },
       },
     ];
@@ -466,23 +598,65 @@ export default function App() {
     if (!form) return;
 
     if (form.type === 'addUser') {
-      const contact: Contact = {
-        id: uid('u'),
-        name: values.name.trim(),
-        presence: (values.presence as Presence) || 'offline',
-        rustdeskId: values.remoteId?.trim() || undefined,
-        unattendedPassword: values.password?.trim() || undefined,
-        favorite: false,
-      };
-      const targetGroup = values.groupId || form.groupId;
-      updateGroups((gs) =>
-        gs.map((g) =>
-          g.id === targetGroup
-            ? { ...g, expanded: true, contacts: [...g.contacts, contact] }
-            : g
-        )
-      );
-      setToast(`${contact.name} eklendi`);
+      void (async () => {
+        const name = values.name.trim();
+        const login = (values.loginUsername || '').trim().toLowerCase();
+        const loginPass = (values.loginPassword || '').trim();
+        const rol = (values.rol || 'agent').trim();
+        let deekxUserId: string | undefined;
+        let loginUsername: string | undefined;
+
+        if (login) {
+          if (!canManageDeekxUsers()) {
+            setToast('Login kullanıcısı oluşturmak için owner/admin gerekli');
+            return;
+          }
+          if (!loginPass || loginPass.length < 4) {
+            setToast('Login şifresi en az 4 karakter olmalı');
+            return;
+          }
+          try {
+            const created = await deekxCreateUser({
+              kullaniciAdi: login,
+              sifre: loginPass,
+              adSoyad: name,
+              rol,
+            });
+            deekxUserId = created.id;
+            loginUsername = created.kullanici_adi;
+          } catch (e) {
+            setToast(e instanceof Error ? e.message : 'Kullanıcı oluşturulamadı');
+            return;
+          }
+        }
+
+        const contact: Contact = {
+          id: deekxUserId || uid('u'),
+          name,
+          presence: (values.presence as Presence) || 'offline',
+          rustdeskId: values.remoteId?.trim() || undefined,
+          unattendedPassword: values.accessPassword?.trim() || undefined,
+          favorite: false,
+          loginUsername,
+          deekxUserId,
+          rol: loginUsername ? rol : undefined,
+        };
+        const targetGroup = values.groupId || form.groupId;
+        updateGroups((gs) =>
+          gs.map((g) =>
+            g.id === targetGroup
+              ? { ...g, expanded: true, contacts: [...g.contacts, contact] }
+              : g
+          )
+        );
+        setToast(
+          loginUsername
+            ? `${contact.name} eklendi · login: ${loginUsername} (${rol})`
+            : `${contact.name} eklendi (yalnızca liste)`
+        );
+        setForm(null);
+      })();
+      return;
     }
 
     if (form.type === 'editUser') {
@@ -575,17 +749,54 @@ export default function App() {
     if (!form) return { title: '', fields: [] };
 
     if (form.type === 'addUser') {
+      const canManage = canManageDeekxUsers();
+      const myRol = session?.user?.rol || '';
+      const rolOptions =
+        myRol === 'owner'
+          ? [
+              { value: 'admin', label: 'Admin' },
+              { value: 'agent', label: 'Agent (teknisyen)' },
+              { value: 'viewer', label: 'Viewer (yalnızca izle)' },
+              { value: 'owner', label: 'Owner' },
+            ]
+          : [
+              { value: 'agent', label: 'Agent (teknisyen)' },
+              { value: 'viewer', label: 'Viewer (yalnızca izle)' },
+            ];
       return {
         title: 'Kullanıcı ekle',
         fields: [
-          { key: 'name', label: 'Ad', required: true, placeholder: 'örn. Ahmet' },
+          { key: 'name', label: 'Ad soyad', required: true, placeholder: 'örn. Ahmet Yılmaz' },
+          {
+            key: 'loginUsername',
+            label: canManage ? 'Login kullanıcı adı' : 'Login (owner/admin gerekli)',
+            required: canManage,
+            placeholder: 'örn. ahmet',
+          },
+          {
+            key: 'loginPassword',
+            label: 'Login şifresi',
+            type: 'password' as const,
+            required: canManage,
+            placeholder: 'min 4 karakter',
+          },
+          ...(canManage
+            ? [
+                {
+                  key: 'rol',
+                  label: 'Yetki (rol)',
+                  type: 'select' as const,
+                  options: rolOptions,
+                },
+              ]
+            : []),
           {
             key: 'groupId',
             label: 'Grup',
             type: 'select' as const,
             options: groups.map((g) => ({ value: g.id, label: g.name })),
           },
-          { key: 'remoteId', label: 'Uzak ID', placeholder: 'opsiyonel' },
+          { key: 'remoteId', label: 'Uzak Deekx ID', placeholder: 'opsiyonel' },
           {
             key: 'presence',
             label: 'Durum',
@@ -596,11 +807,17 @@ export default function App() {
               { value: 'offline', label: 'Offline' },
             ],
           },
-          { key: 'password', label: 'Sürekli erişim parolası', type: 'password' as const },
+          {
+            key: 'accessPassword',
+            label: 'Uzak erişim parolası',
+            type: 'password' as const,
+            placeholder: 'opsiyonel',
+          },
         ],
         initial: {
           groupId: form.groupId || groups[0]?.id || '',
           presence: 'offline',
+          rol: 'agent',
         },
       };
     }
@@ -693,6 +910,15 @@ export default function App() {
 
   const fd = formFields();
 
+  if (shell === 'session') {
+    return (
+      <SessionWindow
+        peerId={sessionPeer || mySessionId}
+        mode={sessionMode}
+      />
+    );
+  }
+
   if (mode === 'client') {
     return (
       <>
@@ -704,6 +930,7 @@ export default function App() {
           }}
           onBackToTech={() => {
             setMode('tech');
+            setShell('connect');
             setTab('requests');
             try {
               const u = new URL(window.location.href);
@@ -719,40 +946,57 @@ export default function App() {
     );
   }
 
+  if (shell === 'connect') {
+    const goList = () => {
+      if (!isCrmLoggedIn()) {
+        setToast('Liste için önce firma girişi yapın');
+        return;
+      }
+      setShell('app');
+      setGroups(loadGroups());
+      setAuthTick((n) => n + 1);
+    };
+    return (
+      <>
+        <ConnectionScreen
+          standalone
+          onEnterApp={goList}
+          onBack={isCrmLoggedIn() ? goList : undefined}
+          onDirectConnect={doConnect}
+          onToast={setToast}
+          onIncomingRequest={(msg) => setIncoming(msg)}
+        />
+        {incoming && (
+          <IncomingAcceptDialog request={incoming} onDone={() => setIncoming(null)} />
+        )}
+        <Toast message={toast} onDone={clearToast} />
+      </>
+    );
+  }
+
+  const headerBg = tenant?.primaryColor || '#0d9488';
+
   return (
+    <>
     <div
+      className="dx-list-shell"
       style={{
         height: '100%',
+        width: '100%',
+        margin: 0,
+        background: '#fff',
         display: 'flex',
-        justifyContent: 'center',
-        alignItems: 'stretch',
-        padding: '12px 10px',
+        flexDirection: 'column',
+        overflow: 'hidden',
+        position: 'relative',
       }}
     >
-      <div
-        style={{
-          width: 'min(380px, 100%)',
-          height: '100%',
-          maxHeight: 760,
-          margin: '0 auto',
-          background: 'var(--dx-surface)',
-          borderRadius: 20,
-          boxShadow: 'var(--dx-shadow)',
-          border: '1px solid var(--dx-border)',
-          display: 'flex',
-          flexDirection: 'column',
-          overflow: 'hidden',
-          animation: 'dx-fade-up 0.35s ease',
-          position: 'relative',
-        }}
-      >
         <div
           style={{
-            padding: '14px 16px 0',
-            background: tenant?.primaryColor
-              ? `linear-gradient(160deg, ${tenant.accentColor || tenant.primaryColor} 0%, ${tenant.primaryColor} 45%, #134e4a 100%)`
-              : 'linear-gradient(160deg, #0f766e 0%, #0d9488 45%, #134e4a 100%)',
+            padding: '8px 10px 0',
+            background: headerBg,
             color: '#fff',
+            flexShrink: 0,
           }}
         >
           <div
@@ -760,30 +1004,42 @@ export default function App() {
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              marginBottom: 12,
+              marginBottom: 8,
               gap: 8,
             }}
           >
             <img
               src={tenant?.logoUrl || '/brand/deekx-logo-white.svg'}
               alt={APP_NAME}
-              style={{ height: 28, width: 'auto', display: 'block' }}
+              style={{ height: 22, width: 'auto', display: 'block' }}
             />
-            <div
+            <button
+              type="button"
+              title="Çıkış yap"
+              onClick={() => {
+                crmLogout();
+                setShell('connect');
+                setAuthTick((n) => n + 1);
+                setToast('Oturum kapatıldı');
+              }}
               style={{
+                height: 26,
+                padding: '0 10px',
                 fontSize: 11,
-                fontWeight: 600,
-                background: 'rgba(255,255,255,0.15)',
-                padding: '4px 10px',
-                borderRadius: 999,
-                whiteSpace: 'nowrap',
+                fontWeight: 800,
+                letterSpacing: '0.02em',
+                color: '#fff',
+                background: 'rgba(0,0,0,0.22)',
+                border: '1px solid rgba(255,255,255,0.35)',
+                borderRadius: 6,
+                flexShrink: 0,
               }}
             >
-              {onlineCount} / limit: {ONLINE_LIMIT}
-            </div>
+              Logout
+            </button>
           </div>
 
-          <div style={{ display: 'flex', gap: 4 }}>
+          <div style={{ display: 'flex', gap: 0 }}>
             {(
               [
                 ['list', 'Listem'],
@@ -797,13 +1053,13 @@ export default function App() {
                 onClick={() => setTab(id)}
                 style={{
                   flex: 1,
-                  height: 36,
-                  borderRadius: '12px 12px 0 0',
+                  height: 32,
+                  borderRadius: 0,
                   fontWeight: 700,
                   fontSize: 12,
-                  background: tab === id ? 'var(--dx-surface)' : 'rgba(255,255,255,0.12)',
-                  color: tab === id ? 'var(--dx-accent-strong)' : 'rgba(255,255,255,0.85)',
-                  transition: 'background 0.18s ease, color 0.18s ease',
+                  background: tab === id ? '#fff' : 'transparent',
+                  color: tab === id ? headerBg : 'rgba(255,255,255,0.92)',
+                  borderBottom: tab === id ? 'none' : '1px solid rgba(255,255,255,0.15)',
                   position: 'relative',
                 }}
               >
@@ -813,9 +1069,9 @@ export default function App() {
                     style={{
                       position: 'absolute',
                       top: 4,
-                      right: 6,
-                      minWidth: 16,
-                      height: 16,
+                      right: 8,
+                      minWidth: 15,
+                      height: 15,
                       borderRadius: 8,
                       background: '#ef4444',
                       color: '#fff',
@@ -823,7 +1079,7 @@ export default function App() {
                       fontWeight: 800,
                       display: 'inline-grid',
                       placeItems: 'center',
-                      padding: '0 4px',
+                      padding: '0 3px',
                     }}
                   >
                     {waitingCount}
@@ -838,82 +1094,102 @@ export default function App() {
           style={{
             display: 'flex',
             alignItems: 'center',
-            gap: 8,
-            padding: '10px 12px',
-            borderBottom: '1px solid var(--dx-border)',
-            background: 'var(--dx-surface)',
+            gap: 6,
+            padding: '6px 8px',
+            borderBottom: '1px solid #e5e7eb',
+            background: '#fff',
+            flexShrink: 0,
           }}
         >
-          <StatusDot presence={SELF_USER.presence} pulse />
-          <span style={{ fontWeight: 700, fontSize: 14 }}>{SELF_USER.name}</span>
-          <button
-            type="button"
-            title="Bağlantı ekranı — loginsiz max 3 dk"
-            onClick={() => setConnectScreen(true)}
+          <StatusDot presence="online" pulse />
+          <span
             style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 5,
-              height: 28,
-              padding: '0 10px',
-              borderRadius: 8,
-              fontSize: 12,
               fontWeight: 700,
-              color: '#fff',
-              background: 'var(--dx-accent)',
+              fontSize: 13,
+              flex: 1,
+              minWidth: 0,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
             }}
           >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden>
-              <path
-                d="M8 12h8M12 8v8"
-                stroke="currentColor"
-                strokeWidth="2.2"
-                strokeLinecap="round"
-              />
-              <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="2" />
-            </svg>
+            {selfName || 'Oturum'}
+          </span>
+          <button
+            type="button"
+            title="Bağlantı ekranı"
+            onClick={() => setShell('connect')}
+            style={{
+              height: 24,
+              padding: '0 8px',
+              fontSize: 11,
+              fontWeight: 700,
+              color: headerBg,
+              border: `1px solid ${headerBg}`,
+              background: 'transparent',
+              flexShrink: 0,
+            }}
+          >
             Bağlan
           </button>
           <RecordingBar onToast={setToast} />
-          <div style={{ flex: 1 }} />
+        </div>
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: '1fr 1fr',
+            gap: 0,
+            borderBottom: '1px solid #e5e7eb',
+            background: '#f8fafc',
+            flexShrink: 0,
+          }}
+        >
           <button
             type="button"
             title="Kullanıcı ekle"
-            onClick={() => setForm({ type: 'addUser', groupId: groups[0]?.id || '' })}
+            onClick={() =>
+              setForm({
+                type: 'addUser',
+                groupId: groups[0]?.id || '',
+              })
+            }
             style={{
+              height: 32,
+              width: '100%',
+              fontSize: 12,
+              fontWeight: 700,
+              color: headerBg,
+              background: '#fff',
+              borderRight: '1px solid #e5e7eb',
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
-              height: 28,
-              padding: '0 8px',
-              borderRadius: 8,
-              fontSize: 12,
-              fontWeight: 700,
-              color: 'var(--dx-accent)',
-              background: 'var(--dx-accent-soft)',
+              gap: 4,
             }}
           >
-            + Kullanıcı
+            <span style={{ fontSize: 15, lineHeight: 1 }}>+</span>
+            Kullanıcı
           </button>
           <button
             type="button"
             title="Grup oluştur"
             onClick={() => setForm({ type: 'addGroup' })}
             style={{
+              height: 32,
+              width: '100%',
+              fontSize: 12,
+              fontWeight: 700,
+              color: '#334155',
+              background: '#fff',
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
-              height: 28,
-              padding: '0 8px',
-              borderRadius: 8,
-              fontSize: 12,
-              fontWeight: 700,
-              color: 'var(--dx-ink)',
-              background: 'var(--dx-surface-2)',
+              gap: 4,
             }}
           >
-            + Grup
+            <span style={{ fontSize: 15, lineHeight: 1 }}>+</span>
+            Grup
           </button>
         </div>
 
@@ -932,17 +1208,17 @@ export default function App() {
         )}
 
         {tab === 'messages' && (
-          <div style={{ flex: 1, overflow: 'auto', padding: 12 }}>
+          <div style={{ flex: 1, overflow: 'auto', background: '#fff' }}>
             {unreadInbox.length === 0 && (
               <p
                 style={{
-                  color: 'var(--dx-ink-faint)',
-                  fontSize: 13,
+                  color: '#94a3b8',
+                  fontSize: 12,
                   textAlign: 'center',
                   marginTop: 40,
                 }}
               >
-                Henüz mesaj yok. Listem’den sağ tık veya çift tık kullanın.
+                Henüz mesaj yok.
               </p>
             )}
             {unreadInbox.map((c) => (
@@ -957,19 +1233,25 @@ export default function App() {
                   width: '100%',
                   display: 'flex',
                   alignItems: 'center',
-                  gap: 10,
-                  padding: '12px 12px',
-                  borderRadius: 12,
-                  marginBottom: 8,
-                  background: 'var(--dx-surface-2)',
+                  gap: 8,
+                  padding: '8px 10px',
                   textAlign: 'left',
-                  border: '1px solid var(--dx-border)',
+                  borderBottom: '1px solid #f1f5f9',
+                  background: '#fff',
                 }}
               >
                 <StatusDot presence={c.presence} />
-                <div style={{ flex: 1 }}>
-                  <div style={{ fontWeight: 700, fontSize: 13 }}>{c.name}</div>
-                  <div style={{ fontSize: 11, color: 'var(--dx-ink-muted)' }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 600, fontSize: 13 }}>{c.name}</div>
+                  <div
+                    style={{
+                      fontSize: 11,
+                      color: '#94a3b8',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
                     {(chats[c.id] || []).slice(-1)[0]?.text || 'Yazışma aç'}
                   </div>
                 </div>
@@ -1020,19 +1302,21 @@ export default function App() {
 
         <footer
           style={{
-            padding: '8px 12px',
-            borderTop: '1px solid var(--dx-border)',
+            padding: '6px 8px',
+            borderTop: '1px solid #e5e7eb',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: 8,
+            background: '#fff',
+            flexShrink: 0,
           }}
         >
           <div
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: 8,
+              gap: 6,
               minWidth: 0,
             }}
           >
@@ -1040,30 +1324,19 @@ export default function App() {
               style={{
                 fontSize: 11,
                 fontWeight: 700,
-                color: 'var(--dx-ink-faint)',
+                color: '#94a3b8',
                 letterSpacing: '0.04em',
               }}
             >
               Deekx
             </span>
-            <span style={{ fontSize: 10, color: 'var(--dx-ink-faint)' }}>
-              v{APP_VERSION}
-            </span>
+            <span style={{ fontSize: 10, color: '#94a3b8' }}>v{APP_VERSION}</span>
           </div>
           <TenantSwitcher variant="footer" />
         </footer>
 
-        <GuestSessionBanner onLoginClick={() => setConnectScreen(true)} />
-
-        {connectScreen && (
-          <ConnectionScreen
-            onBack={() => setConnectScreen(false)}
-            onDirectConnect={doConnect}
-            onToast={setToast}
-            onIncomingRequest={(msg) => setIncoming(msg)}
-          />
-        )}
-      </div>
+        <GuestSessionBanner onLoginClick={() => setShell('connect')} />
+    </div>
 
       {active && (
         <ChatWindow
@@ -1153,7 +1426,21 @@ export default function App() {
         <ContextMenu x={ctx.x} y={ctx.y} items={menuItems()} onClose={() => setCtx(null)} />
       )}
 
+      {confirm && (
+        <ConfirmDialog
+          title={confirm.title}
+          message={confirm.message}
+          confirmLabel={confirm.confirmLabel}
+          onCancel={() => setConfirm(null)}
+          onConfirm={() => {
+            const fn = confirm.onYes;
+            setConfirm(null);
+            fn();
+          }}
+        />
+      )}
+
       <Toast message={toast} onDone={clearToast} />
-    </div>
+    </>
   );
 }

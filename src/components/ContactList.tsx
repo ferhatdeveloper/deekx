@@ -1,5 +1,4 @@
 import type { Contact, ContactGroup } from '../data/types';
-import { Avatar } from './Avatar';
 import { StatusDot } from './StatusDot';
 
 function groupCounts(g: ContactGroup) {
@@ -8,6 +7,7 @@ function groupCounts(g: ContactGroup) {
   return { total, online };
 }
 
+/** Alpemix tarzı düz liste — kart/kutu yok. */
 export function ContactList({
   groups,
   onToggleGroup,
@@ -27,17 +27,30 @@ export function ContactList({
 }) {
   return (
     <div
-      style={{ flex: 1, overflow: 'auto', padding: '4px 0 16px' }}
+      style={{ flex: 1, overflow: 'auto', background: '#fff', minHeight: 0 }}
       onContextMenu={(e) => {
         if ((e.target as HTMLElement).closest('[data-row], [data-group]')) return;
         e.preventDefault();
         onListContext(e.clientX, e.clientY);
       }}
     >
+      {groups.length === 0 && (
+        <p
+          style={{
+            margin: '36px 16px',
+            textAlign: 'center',
+            fontSize: 12,
+            color: '#94a3b8',
+            lineHeight: 1.45,
+          }}
+        >
+          Liste boş. + veya Grup ile ekleyin · sağ tık
+        </p>
+      )}
       {groups.map((g) => {
         const { total, online } = groupCounts(g);
         return (
-          <section key={g.id} style={{ marginBottom: 4 }}>
+          <section key={g.id}>
             <button
               type="button"
               data-group
@@ -51,69 +64,55 @@ export function ContactList({
                 width: '100%',
                 display: 'flex',
                 alignItems: 'center',
-                gap: 8,
-                padding: '10px 14px',
-                background: 'var(--dx-surface-2)',
-                borderTop: '1px solid var(--dx-border)',
-                borderBottom: '1px solid var(--dx-border)',
-                color: 'var(--dx-ink)',
+                gap: 6,
+                padding: '6px 8px',
+                background: '#e8f5f3',
+                color: '#0f766e',
                 textAlign: 'left',
-                transition: 'background 0.15s ease',
+                borderTop: '1px solid #d5ebe7',
+                borderBottom: '1px solid #d5ebe7',
               }}
             >
               <span
                 style={{
-                  fontSize: 11,
-                  color: 'var(--dx-accent)',
+                  fontSize: 10,
                   transform: g.expanded ? 'rotate(90deg)' : 'none',
-                  transition: 'transform 0.18s ease',
                   display: 'inline-block',
+                  transition: 'transform 0.12s ease',
                 }}
               >
                 ▶
               </span>
-              <span style={{ flex: 1, fontWeight: 600, fontSize: 13 }}>
+              <span style={{ flex: 1, fontWeight: 700, fontSize: 12 }}>
                 {g.name}{' '}
-                <span style={{ color: 'var(--dx-ink-muted)', fontWeight: 500 }}>
+                <span style={{ fontWeight: 500, opacity: 0.75 }}>
                   ({total}) ({online})
                 </span>
               </span>
-              {g.kind === 'org' && (
-                <span style={{ fontSize: 14, opacity: 0.55 }} title="Organizasyon">
-                  ✈
-                </span>
-              )}
               <span
                 role="presentation"
                 onClick={(e) => {
                   e.stopPropagation();
                   const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                  onGroupContext(g, r.left, r.bottom + 4);
+                  onGroupContext(g, r.left, r.bottom + 2);
                 }}
-                style={{ color: 'var(--dx-ink-muted)', fontSize: 14, padding: '0 2px' }}
+                style={{ fontSize: 14, opacity: 0.55, padding: '0 2px' }}
               >
                 ⋮
               </span>
             </button>
 
             {g.expanded && (
-              <ul
-                style={{
-                  listStyle: 'none',
-                  margin: 0,
-                  padding: 0,
-                  animation: 'dx-fade-up 0.2s ease',
-                }}
-              >
+              <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
                 {g.contacts.length === 0 && (
                   <li
                     style={{
-                      padding: '14px 16px',
-                      fontSize: 12,
-                      color: 'var(--dx-ink-faint)',
+                      padding: '10px 12px',
+                      fontSize: 11,
+                      color: '#94a3b8',
                     }}
                   >
-                    Bu grupta kimse yok — sağ tık ile kullanıcı ekleyin
+                    Bu grupta kimse yok
                   </li>
                 )}
                 {g.contacts.map((c) => (
@@ -134,17 +133,17 @@ export function ContactList({
                       style={{
                         display: 'flex',
                         alignItems: 'center',
-                        gap: 10,
-                        padding: '9px 14px',
-                        borderBottom: '1px solid var(--dx-border)',
+                        gap: 6,
+                        padding: '5px 8px',
+                        borderBottom: '1px solid #f1f5f9',
                         cursor: 'pointer',
-                        background: 'var(--dx-surface)',
+                        background: '#fff',
                       }}
                       onMouseEnter={(e) => {
-                        e.currentTarget.style.background = 'var(--dx-accent-soft)';
+                        e.currentTarget.style.background = '#f0fdfa';
                       }}
                       onMouseLeave={(e) => {
-                        e.currentTarget.style.background = 'var(--dx-surface)';
+                        e.currentTarget.style.background = '#fff';
                       }}
                     >
                       <button
@@ -155,44 +154,58 @@ export function ContactList({
                           onToggleFavorite(c.id);
                         }}
                         style={{
-                          color: c.favorite ? 'var(--dx-star)' : 'var(--dx-ink-faint)',
-                          fontSize: 14,
+                          color: c.favorite ? '#f59e0b' : '#cbd5e1',
+                          fontSize: 12,
                           padding: 0,
                           lineHeight: 1,
+                          width: 14,
                         }}
                       >
                         ★
                       </button>
-                      <Avatar name={c.name} size={26} />
                       <StatusDot presence={c.presence} pulse={c.presence === 'online'} />
                       <span
                         style={{
                           flex: 1,
-                          fontSize: 13.5,
+                          fontSize: 13,
                           fontWeight: c.presence === 'offline' ? 500 : 600,
-                          color:
-                            c.presence === 'offline'
-                              ? 'var(--dx-ink-faint)'
-                              : 'var(--dx-ink)',
+                          color: c.presence === 'offline' ? '#94a3b8' : '#0f1b2d',
                           textDecoration: c.underlined ? 'underline' : 'none',
-                          textUnderlineOffset: 3,
+                          textUnderlineOffset: 2,
+                          minWidth: 0,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
                         }}
                       >
                         {c.name}
+                        {c.rol ? (
+                          <span
+                            style={{
+                              marginLeft: 6,
+                              fontSize: 10,
+                              fontWeight: 700,
+                              color: '#0f766e',
+                              opacity: 0.85,
+                            }}
+                          >
+                            · {c.rol}
+                          </span>
+                        ) : null}
                       </span>
                       {!!c.unread && (
                         <span
                           style={{
-                            minWidth: 18,
-                            height: 18,
-                            borderRadius: 9,
-                            background: 'var(--dx-accent)',
+                            minWidth: 16,
+                            height: 16,
+                            borderRadius: 8,
+                            background: '#0d9488',
                             color: '#fff',
-                            fontSize: 11,
+                            fontSize: 10,
                             fontWeight: 700,
                             display: 'grid',
                             placeItems: 'center',
-                            padding: '0 5px',
+                            padding: '0 4px',
                           }}
                         >
                           {c.unread}
@@ -204,13 +217,12 @@ export function ContactList({
                         onClick={(e) => {
                           e.stopPropagation();
                           const r = e.currentTarget.getBoundingClientRect();
-                          onContactContext(c, g.id, r.left, r.bottom + 4);
+                          onContactContext(c, g.id, r.left, r.bottom + 2);
                         }}
                         style={{
-                          color: 'var(--dx-ink-muted)',
-                          fontSize: 16,
+                          color: '#94a3b8',
+                          fontSize: 14,
                           padding: '0 2px',
-                          letterSpacing: 1,
                         }}
                       >
                         ⋮

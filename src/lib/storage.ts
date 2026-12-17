@@ -1,10 +1,9 @@
 import type { ContactGroup } from '../data/types';
-import { SEED_GROUPS } from '../data/seed';
 import { getCurrentTenantId, tenantKey } from '../saas/tenantStore';
 
-const GROUPS_SUFFIX = 'groups.v1';
-/** Legacy single-tenant key — migrated once into the first tenant bucket. */
-const LEGACY_KEY = 'deekx.groups.v1';
+const GROUPS_SUFFIX = 'groups.v2';
+/** Legacy keys — okunur ama yeni seed yazılmaz. */
+const LEGACY_KEYS = ['deekx.groups.v1', 'groups.v1'] as const;
 
 export function getStoragePrefix(): string {
   return getCurrentTenantId();
@@ -15,29 +14,43 @@ function groupsKey(tenantId?: string): string {
   return tenantKey(id, GROUPS_SUFFIX);
 }
 
-function migrateLegacyIfNeeded(key: string) {
+export function loadGroups(): ContactGroup[] {
+  const key = groupsKey();
   try {
-    if (localStorage.getItem(key)) return;
-    const legacy = localStorage.getItem(LEGACY_KEY);
-    if (!legacy) return;
-    localStorage.setItem(key, legacy);
+    const raw = localStorage.getItem(key);
+    if (raw) {
+      const parsed = JSON.parse(raw) as ContactGroup[];
+      if (Array.isArray(parsed)) return parsed;
+    }
+    // Eski tenant anahtarından taşı (mock seed değilse)
+    for (const suffix of LEGACY_KEYS) {
+      const legacyKey =
+        suffix === 'deekx.groups.v1'
+          ? 'deekx.groups.v1'
+          : tenantKey(getStoragePrefix(), suffix);
+      const legacy = localStorage.getItem(legacyKey);
+      if (!legacy) continue;
+      const parsed = JSON.parse(legacy) as ContactGroup[];
+      if (!Array.isArray(parsed)) continue;
+      // Eski demo seed (Ferhat/Dunya…) taşıma — boş başla
+      if (looksLikeDemoSeed(parsed)) {
+        localStorage.removeItem(legacyKey);
+        continue;
+      }
+      localStorage.setItem(key, JSON.stringify(parsed));
+      return parsed;
+    }
   } catch {
     /* ignore */
   }
+  return [];
 }
 
-export function loadGroups(): ContactGroup[] {
-  const key = groupsKey();
-  migrateLegacyIfNeeded(key);
-  try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return structuredClone(SEED_GROUPS);
-    const parsed = JSON.parse(raw) as ContactGroup[];
-    if (!Array.isArray(parsed) || parsed.length === 0) return structuredClone(SEED_GROUPS);
-    return parsed;
-  } catch {
-    return structuredClone(SEED_GROUPS);
-  }
+function looksLikeDemoSeed(groups: ContactGroup[]): boolean {
+  const names = new Set(
+    groups.flatMap((g) => g.contacts.map((c) => c.name.toLowerCase()))
+  );
+  return names.has('ferhat') && names.has('dunya');
 }
 
 export function saveGroups(groups: ContactGroup[]) {

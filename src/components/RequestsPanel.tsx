@@ -49,7 +49,7 @@ export function RequestsPanel({
             fontSize: 12,
           }}
         >
-          Müşteri talep ekranını aç (demo)
+          Müşteri talep ekranını aç
         </button>
       </div>
 

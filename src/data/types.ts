@@ -6,11 +6,17 @@ export type Contact = {
   presence: Presence;
   favorite?: boolean;
   unread?: number;
-  /** RustDesk peer ID — bağlanmak için */
+  /** RustDesk / Deekx uzak ID — bağlanmak için */
   rustdeskId?: string;
   /** Sürekli erişim parolası (unattended) */
   unattendedPassword?: string;
   underlined?: boolean;
+  /** Merkez login kullanıcı adı */
+  loginUsername?: string;
+  /** Merkez deekx_user id */
+  deekxUserId?: string;
+  /** Merkez rol: owner | admin | agent | viewer */
+  rol?: string;
 };
 
 export type ContactGroup = {

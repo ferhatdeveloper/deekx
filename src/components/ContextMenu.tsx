@@ -17,19 +17,26 @@ export function ContextMenu({
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const openedAt = useRef(Date.now());
+
+  useEffect(() => {
+    openedAt.current = Date.now();
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
-    const onDown = (e: MouseEvent) => {
+    // click (mousedown değil): menü öğesine basılmadan kapanmayı önler
+    const onDocClick = (e: MouseEvent) => {
+      if (Date.now() - openedAt.current < 180) return;
       if (ref.current && !ref.current.contains(e.target as Node)) onClose();
     };
     window.addEventListener('keydown', onKey);
-    window.addEventListener('mousedown', onDown);
+    window.addEventListener('click', onDocClick, true);
     return () => {
       window.removeEventListener('keydown', onKey);
-      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('click', onDocClick, true);
     };
   }, [onClose]);
 
@@ -49,6 +56,8 @@ export function ContextMenu({
     <div
       ref={ref}
       role="menu"
+      onMouseDown={(e) => e.stopPropagation()}
+      onContextMenu={(e) => e.preventDefault()}
       style={{
         position: 'fixed',
         left: x,
@@ -96,10 +105,15 @@ export function ContextMenu({
             type="button"
             role="menuitem"
             disabled={it.disabled}
-            onClick={() => {
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
               if (it.disabled) return;
-              it.onClick();
+              const action = it.onClick;
               onClose();
+              // Menü kapandıktan sonra çalıştır (Tauri focus / confirm çakışmasın)
+              window.setTimeout(() => action(), 0);
             }}
             style={{
               display: 'block',

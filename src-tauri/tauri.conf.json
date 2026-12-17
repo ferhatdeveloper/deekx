@@ -12,14 +12,16 @@
   "app": {
     "windows": [
       {
+        "label": "main",
         "title": "Deekx",
-        "width": 400,
-        "height": 720,
-        "minWidth": 340,
+        "width": 880,
+        "height": 640,
+        "minWidth": 720,
         "minHeight": 520,
         "resizable": true,
         "fullscreen": false,
-        "decorations": true
+        "decorations": true,
+        "center": true
       }
     ],
     "security": {

@@ -16,6 +16,21 @@ export default defineConfig({
     host: host || false,
     hmr: host ? { protocol: 'ws', host, port: 1421 } : undefined,
     watch: { ignored: ['**/src-tauri/**'] },
+    proxy: {
+      // Merkez PostgREST CORS yalnızca retailex.app — lokal / Tauri dev için proxy
+      '/merkez-api': {
+        target: 'https://api.retailex.app',
+        changeOrigin: true,
+        secure: true,
+        rewrite: (path) => path.replace(/^\/merkez-api/, '/merkez'),
+      },
+      '/crm-api': {
+        target: 'https://crm.exfinpdks.com',
+        changeOrigin: true,
+        secure: true,
+        rewrite: (path) => path.replace(/^\/crm-api/, '/api'),
+      },
+    },
   },
   envPrefix: ['VITE_', 'TAURI_'],
   build: {

@@ -65,8 +65,10 @@ function resolveTenants(): { tenants: Tenant[]; tenant: Tenant | null; fromCrm: 
       return { tenants: mapped, tenant: current, fromCrm: true };
     }
   }
+  // Giriş yok / yerel: mock kiracı yok — sadece kullanıcı oluşturduğu varsa
+  const local = listTenants();
   return {
-    tenants: listTenants(),
+    tenants: local,
     tenant: getCurrentTenant(),
     fromCrm: false,
   };

@@ -46,10 +46,10 @@ export function ConnectIdDialog({
       >
         <h2 style={{ margin: '0 0 6px', fontSize: 17 }}>{title}</h2>
         <p style={{ margin: '0 0 14px', fontSize: 12, color: 'var(--dx-ink-muted)' }}>
-          Karşı tarafın RustDesk ID ve parolasını girin (self-host: id.exfinpdks.com).
+          Karşı tarafın Deekx ID ve parolasını girin.
         </p>
         <label style={{ display: 'block', fontSize: 12, marginBottom: 6, color: 'var(--dx-ink-muted)' }}>
-          RustDesk ID
+          Deekx ID
         </label>
         <input
           value={id}
@@ -66,7 +66,7 @@ export function ConnectIdDialog({
           }}
         />
         <label style={{ display: 'block', fontSize: 12, marginBottom: 6, color: 'var(--dx-ink-muted)' }}>
-          RustDesk parola
+          Deekx parola
         </label>
         <input
           value={password}

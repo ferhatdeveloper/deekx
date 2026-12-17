@@ -17,6 +17,8 @@ import {
   getCurrentTenantId,
   isCrmConfigured,
   isCrmLoggedIn,
+  loadRememberedLogin,
+  saveRememberedLogin,
   setCurrentTenantId,
   type CrmCustomer,
   type CrmSession,
@@ -31,12 +33,18 @@ import { stopGuestSession } from '../lib/guestSession';
 type ConnTab = 'connect' | 'history' | 'crm' | 'engine';
 
 export function ConnectionScreen({
+  standalone = false,
+  onEnterApp,
   onBack,
   onDirectConnect,
   onToast,
   onIncomingRequest,
 }: {
-  onBack: () => void;
+  /** Ana kabuk: Listem’den ayrı tam ekran (overlay değil). */
+  standalone?: boolean;
+  /** Firma girişi sonrası Listem’e geç. */
+  onEnterApp?: () => void;
+  onBack?: () => void;
   onDirectConnect: (
     id: string,
     password: string,
@@ -53,7 +61,7 @@ export function ConnectionScreen({
   );
   const [historySource, setHistorySource] = useState<'crm' | 'local'>('local');
   const [session, setSession] = useState<CrmSession | null>(() =>
-    crmOn && isCrmLoggedIn() ? getCrmSession() : null
+    isCrmLoggedIn() ? getCrmSession() : null
   );
   const [tenants, setTenants] = useState<CrmTenant[]>(() => getCrmTenants());
   const [tenantId, setTenantId] = useState<string | null>(() => getCurrentTenantId());
@@ -63,12 +71,15 @@ export function ConnectionScreen({
   const [linked, setLinked] = useState<CrmCustomer | null>(null);
   const [creatingId, setCreatingId] = useState<number | null>(null);
   const [prefillId, setPrefillId] = useState('');
-  const [loginUser, setLoginUser] = useState('');
+  const remembered = loadRememberedLogin();
+  const [loginUser, setLoginUser] = useState(() => remembered.kullaniciAdi);
   const [loginPass, setLoginPass] = useState('');
   const [loginBusy, setLoginBusy] = useState(false);
   const [loginErr, setLoginErr] = useState('');
-  const [preferCrm, setPreferCrm] = useState(false);
-  const [tenantSlug, setTenantSlug] = useState('');
+  const [preferCrm, setPreferCrm] = useState(() => remembered.preferCrm);
+  const [tenantSlug, setTenantSlug] = useState(
+    () => remembered.tenantSlug || 'arzeniq'
+  );
 
   const loggedIn = !!session?.access_token;
   const currentTenant =
@@ -78,7 +89,7 @@ export function ConnectionScreen({
     loggedIn && tenants.length > 1 && !tenantId;
   /** Misafir bağlanabilir; firma girişi isteğe bağlı (sınırsız süre). */
   const [showFirmaLogin, setShowFirmaLogin] = useState(false);
-  const gateLogin = crmOn && !loggedIn && showFirmaLogin;
+  const gateLogin = !loggedIn && showFirmaLogin;
 
   const syncFromStorage = useCallback(() => {
     const s = getCrmSession();
@@ -155,6 +166,11 @@ export function ConnectionScreen({
       refreshTenantCtx();
       stopGuestSession(false);
       setShowFirmaLogin(false);
+      saveRememberedLogin({
+        kullaniciAdi: loginUser,
+        tenantSlug,
+        preferCrm,
+      });
       const label = s.user.ad_soyad || s.user.kullanici_adi;
       onToast(
         `Firma girişi · ${label} · ${s.authSource === 'merkez' ? 'Merkez' : 'CRM'} · süre limiti kalktı`
@@ -164,6 +180,8 @@ export function ConnectionScreen({
         setTenantId(s.tenants[0].id);
         refreshTenantCtx();
       }
+      // Login sonrası Listem
+      onEnterApp?.();
     } catch (err) {
       setLoginErr(err instanceof Error ? err.message : 'Giriş başarısız');
       setSession(null);
@@ -205,26 +223,35 @@ export function ConnectionScreen({
     session?.user.kullanici_adi ||
     '';
 
+  const shellStyle: CSSProperties = standalone
+    ? { ...dialog, ...dialogStandalone }
+    : dialog;
+
   return (
-    <div style={overlay} onClick={onBack}>
+    <div
+      style={standalone ? overlayStandalone : overlay}
+      onClick={standalone ? undefined : onBack}
+    >
       <div
         role="dialog"
         aria-label="Bağlantı ekranı"
         className="dx-conn-dialog"
         onClick={(e) => e.stopPropagation()}
-        style={dialog}
+        style={shellStyle}
       >
         <header style={header}>
-          <button type="button" onClick={onBack} style={backBtn} aria-label="Kapat">
-            ←
-          </button>
+          {onBack && (
+            <button type="button" onClick={onBack} style={backBtn} aria-label="Listeye dön">
+              ←
+            </button>
+          )}
           <img
             src="/brand/deekx-logo.svg"
             alt={APP_NAME}
             style={{ height: 26, width: 'auto' }}
           />
           <div style={{ flex: 1 }} />
-          {linked && (
+          {linked && loggedIn && (
             <div style={headerChip}>
               <span style={headerChipDot} />
               <span style={chipText}>{linked.cust_isim}</span>
@@ -242,7 +269,20 @@ export function ConnectionScreen({
               <span style={chipText}>{displayName}</span>
             </div>
           )}
-          {!loggedIn && crmOn && (
+          {loggedIn && onEnterApp && (
+            <button
+              type="button"
+              onClick={onEnterApp}
+              style={{
+                ...headerLogout,
+                color: 'var(--dx-accent-strong)',
+                fontWeight: 800,
+              }}
+            >
+              Liste
+            </button>
+          )}
+          {!loggedIn && (
             <button
               type="button"
               onClick={() => setShowFirmaLogin(true)}
@@ -252,8 +292,31 @@ export function ConnectionScreen({
             </button>
           )}
           {loggedIn && (
-            <button type="button" onClick={doLogout} style={headerLogout}>
+            <button
+              type="button"
+              onClick={() => {
+                doLogout();
+              }}
+              style={headerLogout}
+            >
               Çıkış
+            </button>
+          )}
+          {onBack && (
+            <button
+              type="button"
+              onClick={onBack}
+              title="Kapat — Listeye dön"
+              aria-label="Kapat"
+              style={{
+                ...headerLogout,
+                fontSize: 18,
+                lineHeight: 1,
+                padding: '0 8px',
+                fontWeight: 700,
+              }}
+            >
+              ×
             </button>
           )}
         </header>
@@ -317,7 +380,7 @@ export function ConnectionScreen({
                     className="dx-conn-input"
                     value={tenantSlug}
                     onChange={(e) => setTenantSlug(e.target.value)}
-                    placeholder="örn. demo"
+                    placeholder="örn. arzeniq"
                     style={searchInput}
                   />
                 </label>
@@ -445,6 +508,7 @@ export function ConnectionScreen({
                 onIncomingRequest={onIncomingRequest}
                 linkedCustomer={linked}
                 prefillRemoteId={prefillId}
+                displayName={displayName}
               />
             )}
 
@@ -685,6 +749,16 @@ const overlay: CSSProperties = {
   WebkitBackdropFilter: 'blur(8px)',
 };
 
+const overlayStandalone: CSSProperties = {
+  position: 'fixed',
+  inset: 0,
+  zIndex: 1,
+  display: 'flex',
+  flexDirection: 'column',
+  padding: 0,
+  background: 'var(--dx-bg)',
+};
+
 const dialog: CSSProperties = {
   width: 'min(820px, 100%)',
   height: 'min(580px, calc(100dvh - 32px))',
@@ -695,6 +769,17 @@ const dialog: CSSProperties = {
   overflow: 'hidden',
   boxShadow: '0 28px 80px rgba(15,27,45,0.28), 0 0 0 1px rgba(255,255,255,0.08) inset',
   border: '1px solid rgba(15,27,45,0.08)',
+};
+
+/** Ana pencereyi tamamen doldur — içte yüzen kart yok. */
+const dialogStandalone: CSSProperties = {
+  width: '100%',
+  height: '100%',
+  maxWidth: 'none',
+  maxHeight: 'none',
+  borderRadius: 0,
+  boxShadow: 'none',
+  border: 'none',
 };
 
 const header: CSSProperties = {

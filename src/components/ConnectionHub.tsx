@@ -1,18 +1,26 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 import {
   formatSessionId,
+  getOrCreateLocalId,
+  getOrCreateLocalPassword,
   newRequestId,
   publishIncoming,
+  regenerateLocalId,
+  regenerateLocalPassword,
+  setLocalPassword,
   subscribeIncoming,
   type IncomingConnectMsg,
 } from '../lib/localSession';
+import {
+  isSelfDeekxId,
+  startLanDiscovery,
+  stopLanDiscovery,
+  subscribeLanPeers,
+  type LanPeer,
+} from '../lib/lanDiscovery';
 import { pushConnectionHistory } from '../lib/connectionHistory';
 import { createCrmConnectionRecord, type CrmCustomer } from '../lib/crmApi';
-import {
-  fetchRustDeskId,
-  setRustDeskPassword,
-  type SessionMode,
-} from '../lib/rustdesk';
+import type { SessionMode } from '../lib/rustdesk';
 
 type Props = {
   onDirectConnect: (id: string, password: string, mode: SessionMode) => void;
@@ -20,6 +28,7 @@ type Props = {
   onIncomingRequest?: (msg: IncomingConnectMsg) => void;
   linkedCustomer?: CrmCustomer | null;
   prefillRemoteId?: string;
+  displayName?: string;
 };
 
 export function ConnectionHub({
@@ -28,48 +37,58 @@ export function ConnectionHub({
   onIncomingRequest,
   linkedCustomer,
   prefillRemoteId,
+  displayName,
 }: Props) {
-  const [myId, setMyId] = useState('');
-  const [myPass, setMyPass] = useState('');
-  const [idLoading, setIdLoading] = useState(true);
-  const [idError, setIdError] = useState('');
+  const [myId, setMyId] = useState(() => getOrCreateLocalId());
+  const [myPass, setMyPass] = useState(() => getOrCreateLocalPassword());
   const [peerId, setPeerId] = useState(() => prefillRemoteId || '');
   const [peerPass, setPeerPass] = useState('');
   const [waitingAccept, setWaitingAccept] = useState<string | null>(null);
+  const [lanPeers, setLanPeers] = useState<LanPeer[]>([]);
+  const [lanStatus, setLanStatus] = useState<'off' | 'on' | 'err'>('off');
   const [wide, setWide] = useState(
-    () => typeof window !== 'undefined' && window.matchMedia('(min-width: 640px)').matches
+    () => typeof window !== 'undefined' && window.matchMedia('(min-width: 720px)').matches
   );
+
+  useEffect(() => {
+    setMyId(getOrCreateLocalId());
+    setMyPass(getOrCreateLocalPassword());
+  }, []);
 
   useEffect(() => {
     if (prefillRemoteId) setPeerId(prefillRemoteId);
   }, [prefillRemoteId]);
 
   useEffect(() => {
-    const mq = window.matchMedia('(min-width: 640px)');
+    const mq = window.matchMedia('(min-width: 720px)');
     const fn = () => setWide(mq.matches);
     mq.addEventListener('change', fn);
     return () => mq.removeEventListener('change', fn);
   }, []);
 
-  /** RustDesk motorundan ID çek */
+  /** Ağdaki Deekx’leri dinle (Tauri). */
   useEffect(() => {
+    if (!myId) return;
+    let unsub: (() => void) | undefined;
     let cancelled = false;
-    (async () => {
-      setIdLoading(true);
-      const r = await fetchRustDeskId();
+    void (async () => {
+      const start = await startLanDiscovery(myId, displayName);
       if (cancelled) return;
-      if (r.ok && r.id) {
-        setMyId(r.id);
-        setIdError('');
-      } else {
-        setIdError(r.error || 'RustDesk ID alınamadı');
+      if (!start.ok) {
+        setLanStatus('err');
+        return;
       }
-      setIdLoading(false);
+      setLanStatus('on');
+      unsub = await subscribeLanPeers((peers) => {
+        setLanPeers(peers.filter((p) => !isSelfDeekxId(p.id, myId)));
+      });
     })();
     return () => {
       cancelled = true;
+      unsub?.();
+      void stopLanDiscovery();
     };
-  }, []);
+  }, [myId, displayName]);
 
   useEffect(() => {
     if (!myId) return;
@@ -95,6 +114,10 @@ export function ConnectionHub({
   }, [myId, waitingAccept, peerId, peerPass]);
 
   const finishConnect = (id: string, pw: string) => {
+    if (isSelfDeekxId(id, myId)) {
+      onToast('Kendi cihazınıza bağlanamazsınız');
+      return;
+    }
     pushConnectionHistory({
       remoteId: id,
       mode: 'control',
@@ -106,7 +129,7 @@ export function ConnectionHub({
       void createCrmConnectionRecord({
         customerId: linkedCustomer.id,
         remoteId: id,
-        note: 'Deekx RustDesk bağlantısı',
+        note: 'Deekx bağlantısı',
       }).catch(() => {});
     }
     onDirectConnect(id, pw, 'control');
@@ -134,40 +157,42 @@ export function ConnectionHub({
     }
   };
 
-  const refreshId = async () => {
-    setIdLoading(true);
-    const r = await fetchRustDeskId();
-    setIdLoading(false);
-    if (r.ok && r.id) {
-      setMyId(r.id);
-      setIdError('');
-      onToast('RustDesk ID güncellendi');
-    } else {
-      setIdError(r.error || 'ID alınamadı');
-      onToast(r.error || 'ID alınamadı');
-    }
+  const refreshId = () => {
+    const id = regenerateLocalId();
+    setMyId(id);
+    onToast('Yeni Deekx ID oluşturuldu');
   };
 
-  const savePass = async () => {
+  const refreshPass = () => {
+    const pw = regenerateLocalPassword();
+    setMyPass(pw);
+    onToast('Yeni Deekx parola oluşturuldu');
+  };
+
+  const savePass = () => {
     const pw = myPass.trim();
     if (!pw) {
-      onToast('RustDesk parolası boş olamaz');
+      onToast('Parola boş olamaz');
       return;
     }
-    const r = await setRustDeskPassword(pw);
-    if (r.ok) onToast('RustDesk kalıcı parola kaydedildi');
-    else onToast(r.error || 'Parola kaydedilemedi');
+    setLocalPassword(pw);
+    setMyPass(pw);
+    onToast('Deekx parola kaydedildi');
   };
 
   const establish = () => {
     const id = peerId.replace(/\s+/g, '');
     if (!id) {
-      onToast('Önce karşı tarafın RustDesk ID’sini girin');
+      onToast('Önce karşı tarafın Deekx ID’sini girin');
+      return;
+    }
+    if (isSelfDeekxId(id, myId)) {
+      onToast('Kendi cihazınıza bağlanamazsınız');
       return;
     }
     const pw = peerPass.trim();
     if (pw) {
-      onToast('RustDesk — bağlanılıyor');
+      onToast('Bağlanılıyor…');
       finishConnect(id, pw);
       return;
     }
@@ -180,8 +205,16 @@ export function ConnectionHub({
       requestId,
     };
     publishIncoming(msg);
-    if (myId && id === myId) onIncomingRequest?.(msg);
     onToast('Şifre yok — kabul bekleniyor…');
+  };
+
+  const pickLanPeer = (p: LanPeer) => {
+    if (isSelfDeekxId(p.id, myId)) {
+      onToast('Kendi cihazınıza bağlanamazsınız');
+      return;
+    }
+    setPeerId(p.id);
+    onToast(`${p.name || p.host} seçildi`);
   };
 
   return (
@@ -207,13 +240,13 @@ export function ConnectionHub({
             <span style={liveDot} />
             Bağlantı bekle
           </div>
-          <p style={colHint}>RustDesk’in ürettiği ID ve parolayı yetkiliye iletin.</p>
+          <p style={colHint}>Deekx ID ve parolanızı yetkiliye iletin.</p>
 
           <div style={idPanel}>
             <div style={idPanelTop}>
-              <span style={flatLabel}>RustDesk ID</span>
+              <span style={flatLabel}>Deekx ID</span>
               <div style={{ display: 'flex', gap: 6 }}>
-                <button type="button" onClick={() => void refreshId()} style={copyMini}>
+                <button type="button" onClick={refreshId} style={copyMini}>
                   Yenile
                 </button>
                 <button
@@ -226,30 +259,39 @@ export function ConnectionHub({
                 </button>
               </div>
             </div>
-            <div style={flatId}>
-              {idLoading ? '…' : myId ? formatSessionId(myId) : '—'}
-            </div>
-            {idError && !myId && (
-              <div style={{ fontSize: 11, color: '#fca5a5', marginTop: 8, lineHeight: 1.35 }}>
-                {idError}
-              </div>
-            )}
+            <div style={flatId}>{myId ? formatSessionId(myId) : '—'}</div>
             <div style={idGlow} aria-hidden />
           </div>
 
           <div style={passRow}>
             <div style={passField}>
-              <span style={flatLabel}>RustDesk parola</span>
+              <div style={idPanelTop}>
+                <span style={flatLabel}>Deekx parola</span>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button type="button" onClick={refreshPass} style={copyMini}>
+                    Yenile
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void copy(myPass)}
+                    disabled={!myPass}
+                    style={copyMini}
+                  >
+                    Kopyala
+                  </button>
+                </div>
+              </div>
               <input
                 value={myPass}
-                onChange={(e) => setMyPass(e.target.value)}
-                placeholder="kalıcı parola"
-                style={flatInputOnDark}
+                onChange={(e) => setMyPass(e.target.value.replace(/\D/g, '').slice(0, 12))}
+                onBlur={savePass}
+                placeholder="123456"
+                inputMode="numeric"
+                style={{ ...flatInputOnDark, letterSpacing: '0.18em' }}
+                spellCheck={false}
+                autoComplete="off"
               />
             </div>
-            <button type="button" onClick={() => void savePass()} className="dx-conn-ghost" style={saveBtn}>
-              Kaydet
-            </button>
           </div>
         </section>
 
@@ -259,10 +301,10 @@ export function ConnectionHub({
             Bağlantı kur
           </div>
           <p style={{ ...colHint, color: 'var(--dx-ink-muted)' }}>
-            Karşı tarafın RustDesk ID ve parolasını girin.
+            Karşı tarafın Deekx ID ve parolasını girin.
           </p>
 
-          <label style={fieldLabel}>RustDesk ID</label>
+          <label style={fieldLabel}>Deekx ID</label>
           <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
             <input
               className="dx-conn-input"
@@ -283,7 +325,7 @@ export function ConnectionHub({
             </button>
           </div>
 
-          <label style={fieldLabel}>RustDesk parola</label>
+          <label style={fieldLabel}>Deekx parola</label>
           <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
             <input
               className="dx-conn-input"
@@ -324,6 +366,42 @@ export function ConnectionHub({
               </div>
             </div>
           )}
+
+          <div style={lanBlock}>
+            <div style={lanHead}>
+              <span style={fieldLabel}>Ağdaki Deekx’ler</span>
+              <span style={lanHint}>
+                {lanStatus === 'on'
+                  ? lanPeers.length
+                    ? `${lanPeers.length} cihaz`
+                    : 'taranıyor…'
+                  : lanStatus === 'err'
+                    ? 'masaüstü gerekli'
+                    : '—'}
+              </span>
+            </div>
+            {lanPeers.length === 0 ? (
+              <div style={lanEmpty}>
+                Aynı ağda açık Deekx bulunamadı
+              </div>
+            ) : (
+              <ul style={lanList}>
+                {lanPeers.map((p) => (
+                  <li key={p.id}>
+                    <button
+                      type="button"
+                      onClick={() => pickLanPeer(p)}
+                      style={lanItem}
+                      title={`${p.ip} · ${p.host}`}
+                    >
+                      <span style={lanName}>{p.name || p.host || 'Deekx'}</span>
+                      <span style={lanId}>{formatSessionId(p.id)}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </section>
       </div>
     </div>
@@ -335,8 +413,9 @@ const root: CSSProperties = {
   display: 'flex',
   flexDirection: 'column',
   minHeight: 0,
-  padding: '14px 16px 16px',
-  gap: 12,
+  height: '100%',
+  padding: '16px 18px 18px',
+  gap: 14,
   background:
     'radial-gradient(700px 280px at 0% 0%, rgba(13,148,136,0.07), transparent 55%), var(--dx-bg)',
 };
@@ -367,15 +446,18 @@ const crmDot: CSSProperties = {
 const grid: CSSProperties = {
   flex: 1,
   display: 'grid',
-  gap: 12,
+  gap: 14,
   minHeight: 0,
+  alignItems: 'stretch',
 };
 
 const colWait: CSSProperties = {
-  padding: '20px 18px',
+  padding: '22px 20px',
   display: 'flex',
   flexDirection: 'column',
   minWidth: 0,
+  minHeight: 0,
+  height: '100%',
   borderRadius: 14,
   background: 'linear-gradient(165deg, #0f1b2d 0%, #132338 48%, #0d3d3a 100%)',
   color: '#fff',
@@ -385,10 +467,12 @@ const colWait: CSSProperties = {
 };
 
 const colConnect: CSSProperties = {
-  padding: '20px 18px',
+  padding: '22px 20px',
   display: 'flex',
   flexDirection: 'column',
   minWidth: 0,
+  minHeight: 0,
+  height: '100%',
   borderRadius: 14,
   background: 'var(--dx-surface)',
   border: '1px solid var(--dx-border)',
@@ -501,15 +585,72 @@ const flatInputOnDark: CSSProperties = {
   padding: '4px 0 0',
 };
 
-const saveBtn: CSSProperties = {
-  minWidth: 72,
-  borderRadius: 10,
-  border: '1px solid rgba(255,255,255,0.14)',
-  background: 'rgba(255,255,255,0.08)',
-  color: '#fff',
-  fontWeight: 700,
+const lanBlock: CSSProperties = {
+  marginTop: 14,
+  paddingTop: 12,
+  borderTop: '1px solid var(--dx-border)',
+};
+
+const lanHead: CSSProperties = {
+  display: 'flex',
+  justifyContent: 'space-between',
+  alignItems: 'baseline',
+  marginBottom: 8,
+};
+
+const lanHint: CSSProperties = {
+  fontSize: 11,
+  fontWeight: 600,
+  color: 'var(--dx-ink-muted)',
+};
+
+const lanEmpty: CSSProperties = {
   fontSize: 12,
-  padding: '0 12px',
+  color: 'var(--dx-ink-muted)',
+  padding: '10px 0 2px',
+};
+
+const lanList: CSSProperties = {
+  listStyle: 'none',
+  margin: 0,
+  padding: 0,
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 6,
+  maxHeight: 160,
+  overflowY: 'auto',
+};
+
+const lanItem: CSSProperties = {
+  width: '100%',
+  display: 'flex',
+  justifyContent: 'space-between',
+  alignItems: 'center',
+  gap: 10,
+  padding: '10px 12px',
+  borderRadius: 10,
+  border: '1px solid var(--dx-border)',
+  background: 'var(--dx-bg)',
+  textAlign: 'left',
+  cursor: 'pointer',
+};
+
+const lanName: CSSProperties = {
+  fontSize: 13,
+  fontWeight: 700,
+  color: 'var(--dx-ink)',
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+};
+
+const lanId: CSSProperties = {
+  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+  fontSize: 12,
+  fontWeight: 700,
+  letterSpacing: '0.04em',
+  color: 'var(--dx-accent-strong)',
+  flexShrink: 0,
 };
 
 const fieldLabel: CSSProperties = {

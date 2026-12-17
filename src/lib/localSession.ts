@@ -1,20 +1,52 @@
-/** Yerel oturum kimliği + opsiyonel sürekli erişim parolası (AnyDesk unattended). */
+/** Yerel oturum kimliği + otomatik Deekx parolası. */
 
 const ID_KEY = 'deekx.localSessionId';
 const PASS_KEY = 'deekx.localSessionPassword';
 const CHANNEL = 'deekx.incoming-connect';
 
+function generateId(): string {
+  // 9 haneli görsel ID (Alpemix tarzı, boşluksuz saklanır)
+  return String(100_000_000 + Math.floor(Math.random() * 800_000_000));
+}
+
+/** Sadece rakam parola (Alpemix tarzı). */
+function generatePassword(len = 6): string {
+  const bytes = new Uint8Array(len);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < len; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  let out = '';
+  for (let i = 0; i < len; i++) {
+    out += String(bytes[i]! % 10);
+  }
+  // Baştaki sıfırları koru; tamamen sıfır olmasın
+  if (/^0+$/.test(out)) out = `1${out.slice(1)}`;
+  return out;
+}
+
 export function getOrCreateLocalId(): string {
   try {
     let id = localStorage.getItem(ID_KEY);
     if (id && /^\d{6,12}$/.test(id)) return id;
-    // 9 haneli görsel ID (Alpemix tarzı boşluksuz saklanır)
-    id = String(100_000_000 + Math.floor(Math.random() * 800_000_000));
+    id = generateId();
     localStorage.setItem(ID_KEY, id);
     return id;
   } catch {
-    return String(100_000_000 + Math.floor(Math.random() * 800_000_000));
+    return generateId();
   }
+}
+
+/** Yeni Deekx ID üret (eski kaydı değiştirir). */
+export function regenerateLocalId(): string {
+  const id = generateId();
+  try {
+    localStorage.setItem(ID_KEY, id);
+  } catch {
+    /* ignore */
+  }
+  return id;
 }
 
 export function formatSessionId(id: string): string {
@@ -22,12 +54,25 @@ export function formatSessionId(id: string): string {
   return d.replace(/(\d{3})(?=\d)/g, '$1 ').trim();
 }
 
-export function getLocalPassword(): string {
+/**
+ * Varsa olduğu gibi bırak (kullanıcı değiştirmeden yenilenmez).
+ * Yoksa bir kez sayısal parola üretir.
+ */
+export function getOrCreateLocalPassword(): string {
   try {
-    return localStorage.getItem(PASS_KEY) || '';
+    const existing = localStorage.getItem(PASS_KEY)?.trim() || '';
+    if (existing.length >= 4) return existing;
+    const pw = generatePassword(6);
+    localStorage.setItem(PASS_KEY, pw);
+    return pw;
   } catch {
-    return '';
+    return generatePassword(6);
   }
+}
+
+/** Geriye uyum — boşsa otomatik üretir. */
+export function getLocalPassword(): string {
+  return getOrCreateLocalPassword();
 }
 
 export function setLocalPassword(pw: string) {
@@ -37,6 +82,13 @@ export function setLocalPassword(pw: string) {
   } catch {
     /* ignore */
   }
+}
+
+/** Yeni otomatik parola üret ve kaydet. */
+export function regenerateLocalPassword(): string {
+  const pw = generatePassword(6);
+  setLocalPassword(pw);
+  return pw;
 }
 
 export type IncomingConnectMsg = {

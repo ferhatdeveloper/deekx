@@ -2,34 +2,10 @@ import type { Tenant } from './types';
 
 const TENANTS_KEY = 'deekx.saas.tenants';
 const CURRENT_KEY = 'deekx.saas.currentTenantId';
+/** Giriş yokken yerel depolama kovası (mock kiracı değil). */
+export const LOCAL_TENANT_ID = 'local';
 
-const DEFAULT_FEATURES = {
-  recording: true,
-  unattended: true,
-  branding: true,
-  multiAgent: false,
-} as const;
-
-const DEMO_TENANTS: Tenant[] = [
-  {
-    id: 'tenant_acme',
-    slug: 'acme',
-    name: 'Acme Destek',
-    primaryColor: '#0d9488',
-    accentColor: '#0f766e',
-    features: { ...DEFAULT_FEATURES, multiAgent: true },
-    plan: 'pro',
-  },
-  {
-    id: 'tenant_demo',
-    slug: 'demo',
-    name: 'Demo Firma',
-    primaryColor: '#2563eb',
-    accentColor: '#1d4ed8',
-    features: { ...DEFAULT_FEATURES },
-    plan: 'free',
-  },
-];
+const DEMO_TENANT_IDS = new Set(['tenant_acme', 'tenant_demo']);
 
 function readJson<T>(key: string, fallback: T): T {
   try {
@@ -49,15 +25,22 @@ function writeJson(key: string, value: unknown) {
   }
 }
 
-function ensureSeeded(): Tenant[] {
+/** Bir kez: eski Acme/Demo mock kiracıları temizle. */
+function purgeDemoTenants(): Tenant[] {
   const existing = readJson<Tenant[] | null>(TENANTS_KEY, null);
-  if (Array.isArray(existing) && existing.length > 0) return existing;
-
-  writeJson(TENANTS_KEY, DEMO_TENANTS);
-  if (!localStorage.getItem(CURRENT_KEY)) {
-    localStorage.setItem(CURRENT_KEY, DEMO_TENANTS[0].id);
+  if (!Array.isArray(existing)) {
+    writeJson(TENANTS_KEY, []);
+    return [];
   }
-  return DEMO_TENANTS;
+  const cleaned = existing.filter((t) => !DEMO_TENANT_IDS.has(t.id));
+  if (cleaned.length !== existing.length) {
+    writeJson(TENANTS_KEY, cleaned);
+    const cur = localStorage.getItem(CURRENT_KEY);
+    if (cur && DEMO_TENANT_IDS.has(cur)) {
+      localStorage.setItem(CURRENT_KEY, cleaned[0]?.id || LOCAL_TENANT_ID);
+    }
+  }
+  return cleaned;
 }
 
 /** Per-tenant localStorage key: deekx.saas.t.{tenantId}.{key} */
@@ -65,23 +48,27 @@ export function tenantKey(tenantId: string, key: string): string {
   return `deekx.saas.t.${tenantId}.${key}`;
 }
 
-/** Current tenant id from localStorage (safe for non-React modules). */
+/** Current tenant id — login yoksa `local` (mock yok). */
 export function getCurrentTenantId(): string {
-  ensureSeeded();
+  purgeDemoTenants();
   const id = localStorage.getItem(CURRENT_KEY);
-  if (id) return id;
+  if (id && !DEMO_TENANT_IDS.has(id)) return id;
   const tenants = listTenants();
-  const fallback = tenants[0]?.id || DEMO_TENANTS[0].id;
-  localStorage.setItem(CURRENT_KEY, fallback);
-  return fallback;
+  if (tenants[0]?.id) {
+    localStorage.setItem(CURRENT_KEY, tenants[0].id);
+    return tenants[0].id;
+  }
+  localStorage.setItem(CURRENT_KEY, LOCAL_TENANT_ID);
+  return LOCAL_TENANT_ID;
 }
 
 export function listTenants(): Tenant[] {
-  return ensureSeeded();
+  return purgeDemoTenants();
 }
 
 export function getCurrentTenant(): Tenant | null {
   const id = getCurrentTenantId();
+  if (id === LOCAL_TENANT_ID) return null;
   return listTenants().find((t) => t.id === id) ?? null;
 }
 
@@ -101,6 +88,7 @@ export function upsertTenant(tenant: Tenant): Tenant {
       ? tenants.map((t, i) => (i === idx ? tenant : t))
       : [...tenants, tenant];
   writeJson(TENANTS_KEY, next);
+  localStorage.setItem(CURRENT_KEY, tenant.id);
   return tenant;
 }
 
@@ -109,11 +97,13 @@ export function createTenantId() {
 }
 
 export function slugify(name: string): string {
-  return name
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '')
-    .slice(0, 32) || 'tenant';
+  return (
+    name
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 32) || 'tenant'
+  );
 }

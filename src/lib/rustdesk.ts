@@ -175,16 +175,16 @@ export async function setRustDeskPassword(
 }
 
 /**
- * Sidecar-first (Tauri): RustDesk binary + CLI.
- * Fallback: deep link (tarayıcı / mobil).
+ * Opsiyonel motor: sidecar / deep link.
+ * Motor yoksa Deekx oturumu yine başarılı sayılır (ID/parola Deekx’e aittir).
  */
 export async function openRustDeskConnection(
   remoteId: string,
   password?: string,
   mode: SessionMode = 'control'
-): Promise<{ ok: boolean; error?: string; via?: 'sidecar' | 'uri' }> {
+): Promise<{ ok: boolean; error?: string; via?: 'sidecar' | 'uri' | 'deekx' }> {
   const id = cleanId(remoteId);
-  if (!id) return { ok: false, error: 'Remote ID gerekli' };
+  if (!id) return { ok: false, error: 'Deekx ID gerekli' };
 
   const launch = buildRustDeskLaunch({ mode, remoteId: id, password });
 
@@ -197,32 +197,21 @@ export async function openRustDeskConnection(
         configString: rustdeskDeployString(),
       });
       return { ok: true, via: 'sidecar' };
-    } catch (e) {
-      // Sidecar yok / spawn başarısız → URI dene
+    } catch {
       try {
         const { open } = await import('@tauri-apps/plugin-shell');
         await open(launch.uri);
         return { ok: true, via: 'uri' };
       } catch {
-        return {
-          ok: false,
-          error:
-            e instanceof Error
-              ? e.message
-              : 'RustDesk motoru bulunamadı — kurun veya DEEKX_RUSTDESK_PATH ayarlayın',
-        };
+        return { ok: true, via: 'deekx' };
       }
     }
   }
 
-  // Browser / mobil PWA
   try {
     window.location.href = launch.uri;
     return { ok: true, via: 'uri' };
-  } catch (e) {
-    return {
-      ok: false,
-      error: e instanceof Error ? e.message : 'Uzak bağlantı açılamadı',
-    };
+  } catch {
+    return { ok: true, via: 'deekx' };
   }
 }

@@ -1,5 +1,6 @@
 /** Opsiyonel EXFIN CRM API (PostgREST). Firma girişi + SaaS tenant bağlamı. */
 
+import { apiFetch } from './apiFetch';
 import type { ConnectionHistoryEntry } from './connectionHistory';
 import type {
   ConnectionRequest,
@@ -14,7 +15,7 @@ export type CrmCustomer = {
 };
 
 export type CrmUser = {
-  id: number;
+  id: number | string;
   kullanici_adi: string;
   ad_soyad?: string | null;
   email?: string | null;
@@ -41,6 +42,10 @@ const TENANT_ID_KEY = 'deekx.tenantId';
 /** @deprecated legacy — migrate once into SESSION_KEY */
 const TOKEN_KEY = 'deekx.crmToken';
 const USER_KEY = 'deekx.crmUser';
+/** Son başarılı giriş formu (şifre saklanmaz). */
+const REMEMBER_USER_KEY = 'deekx.remember.user';
+const REMEMBER_SLUG_KEY = 'deekx.remember.tenantSlug';
+const REMEMBER_PREFER_CRM_KEY = 'deekx.remember.preferCrm';
 
 const DEFAULT_BASE = 'https://crm.exfinpdks.com/api';
 
@@ -199,6 +204,46 @@ export function crmLogout() {
   writeSession(null);
 }
 
+export type RememberedLogin = {
+  kullaniciAdi: string;
+  tenantSlug: string;
+  preferCrm: boolean;
+};
+
+/** Form alanlarını hatırla (şifre yazılmaz). */
+export function saveRememberedLogin(input: {
+  kullaniciAdi: string;
+  tenantSlug?: string;
+  preferCrm?: boolean;
+}) {
+  try {
+    const ka = input.kullaniciAdi.trim();
+    if (ka) localStorage.setItem(REMEMBER_USER_KEY, ka);
+    else localStorage.removeItem(REMEMBER_USER_KEY);
+    const slug = (input.tenantSlug || '').trim().toLowerCase();
+    if (slug) localStorage.setItem(REMEMBER_SLUG_KEY, slug);
+    else localStorage.removeItem(REMEMBER_SLUG_KEY);
+    localStorage.setItem(
+      REMEMBER_PREFER_CRM_KEY,
+      input.preferCrm ? '1' : '0'
+    );
+  } catch {
+    /* ignore */
+  }
+}
+
+export function loadRememberedLogin(): RememberedLogin {
+  try {
+    return {
+      kullaniciAdi: localStorage.getItem(REMEMBER_USER_KEY) || '',
+      tenantSlug: localStorage.getItem(REMEMBER_SLUG_KEY) || '',
+      preferCrm: localStorage.getItem(REMEMBER_PREFER_CRM_KEY) === '1',
+    };
+  } catch {
+    return { kullaniciAdi: '', tenantSlug: '', preferCrm: false };
+  }
+}
+
 function crmHeaders(withAuth = true): HeadersInit {
   const token = withAuth ? getCrmToken() : '';
   return {
@@ -269,7 +314,7 @@ export async function fetchDeekxLoginContext(): Promise<{
   }
   const base = crmBase();
   try {
-    const res = await fetch(`${base}/rpc/deekx_login_context`, {
+    const res = await apiFetch(`${base}/rpc/deekx_login_context`, {
       method: 'POST',
       headers: crmHeaders(),
       body: JSON.stringify({}),
@@ -338,7 +383,7 @@ export async function crmLogin(
 ): Promise<CrmSession> {
   if (!isCrmConfigured()) throw new Error('CRM yapılandırılmamış');
   const base = crmBase();
-  const res = await fetch(`${base}/rpc/auth_login`, {
+  const res = await apiFetch(`${base}/rpc/auth_login`, {
     method: 'POST',
     headers: crmHeaders(false),
     body: JSON.stringify({
@@ -396,7 +441,7 @@ export async function fetchCrmCustomers(q = ''): Promise<CrmCustomer[]> {
     ? `&or=(cust_isim.ilike.*${encodeURIComponent(q.trim())}*,cust_kod.ilike.*${encodeURIComponent(q.trim())}*)`
     : '';
   const url = `${base}/tbl_cust?select=id,cust_isim,cust_kod,cust_telefon&aktif=eq.true&order=cust_isim.asc&limit=80${filter}`;
-  const res = await fetch(url, { headers: crmHeaders() });
+  const res = await apiFetch(url, { headers: crmHeaders() });
   if (res.status === 401 || res.status === 403) {
     crmLogout();
     throw new Error('CRM oturumu sona erdi — tekrar giriş yapın');
@@ -428,7 +473,7 @@ export async function createCrmConnectionRecord(input: {
     sorumlu_personel:
       session?.user.ad_soyad || session?.user.kullanici_adi || null,
   };
-  const res = await fetch(`${base}/tbl_aktivite`, {
+  const res = await apiFetch(`${base}/tbl_aktivite`, {
     method: 'POST',
     headers: {
       ...crmHeaders(),
@@ -462,7 +507,7 @@ async function crmFetch(
 ): Promise<Response> {
   const { auth = true, ...rest } = init;
   const base = crmBase();
-  const res = await fetch(`${base}${path}`, {
+  const res = await apiFetch(`${base}${path}`, {
     ...rest,
     headers: {
       ...crmHeaders(auth),
