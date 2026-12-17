@@ -41,6 +41,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Optional: download branded Deekx Engine sidecar into resources.
+      # Set repo variable DEEKX_ENGINE_ARTIFACT to a download URL to enable; leave unset → skipped.
+      # Or flip to `if: false` permanently while prototyping. Build works without the binary.
+      - name: Download deekx-engine sidecar (optional)
+        if: ${{ vars.DEEKX_ENGINE_ARTIFACT != '' }}
+        shell: bash
+        env:
+          DEEKX_ENGINE_ARTIFACT: ${{ vars.DEEKX_ENGINE_ARTIFACT }}
+        run: |
+          mkdir -p src-tauri/resources/rustdesk
+          curl -fsSL "$DEEKX_ENGINE_ARTIFACT" -o src-tauri/resources/rustdesk/deekx-engine.exe
+          # Compatibility alias for current resolver (rustdesk.exe)
+          cp -f src-tauri/resources/rustdesk/deekx-engine.exe src-tauri/resources/rustdesk/rustdesk.exe
+          ls -la src-tauri/resources/rustdesk/
+
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -59,6 +74,11 @@ jobs:
 
       - name: Build Tauri (Windows NSIS + MSI)
         run: npm run tauri -- build --bundles nsis,msi
+        env:
+          VITE_MERKEZ_API_BASE: ${{ env.VITE_MERKEZ_API_BASE }}
+          VITE_CRM_API_BASE: ${{ env.VITE_CRM_API_BASE }}
+          VITE_RUSTDESK_ID_SERVER: ${{ env.VITE_RUSTDESK_ID_SERVER }}
+          VITE_RUSTDESK_PUB_KEY: ${{ env.VITE_RUSTDESK_PUB_KEY }}
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4

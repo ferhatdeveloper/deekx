@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
   formatSessionId,
   getOrCreateLocalId,
@@ -17,6 +17,7 @@ import {
   subscribeLanPeers,
   type LanPeer,
 } from '../lib/lanDiscovery';
+import { formatDeekxCreds, parseDeekxCreds } from '../lib/deekxClipboard';
 import { pushConnectionHistory } from '../lib/connectionHistory';
 import { createCrmConnectionRecord, type CrmCustomer } from '../lib/crmApi';
 import {
@@ -50,11 +51,12 @@ export function ConnectionHub({
   const [lanPeers, setLanPeers] = useState<LanPeer[]>([]);
   const [lanStatus, setLanStatus] = useState<'off' | 'on' | 'err'>('off');
   const [engineSyncing, setEngineSyncing] = useState(false);
+  const peerPassRef = useRef<HTMLInputElement | null>(null);
   const [wide, setWide] = useState(
     () => typeof window !== 'undefined' && window.matchMedia('(min-width: 720px)').matches
   );
 
-  /** Deekx ID = RustDesk peer ID (sunucuya kayıtlı). */
+  /** Deekx ID = sunucuya kayıtlı motor peer ID. */
   const syncEngineId = async (silent = false) => {
     setEngineSyncing(true);
     try {
@@ -165,23 +167,44 @@ export function ConnectionHub({
     onDirectConnect(id, pw, 'control');
   };
 
-  const copy = async (text: string) => {
+  const copy = async (text: string, okMsg = 'Kopyalandı') => {
     try {
       await navigator.clipboard.writeText(text);
-      onToast('Kopyalandı');
+      onToast(okMsg);
     } catch {
       onToast('Kopyalanamadı');
     }
   };
 
+  const copyIdAndPass = () => {
+    const payload = formatDeekxCreds(myId, myPass);
+    if (!payload) {
+      onToast('Önce ID gerekli');
+      return;
+    }
+    void copy(payload, 'ID + parola kopyalandı');
+  };
+
+  const applyPasteToConnect = (raw: string) => {
+    const { id, password } = parseDeekxCreds(raw);
+    if (!id && !password) {
+      onToast('Panoda geçerli Deekx bilgisi yok');
+      return;
+    }
+    if (id) setPeerId(id);
+    if (password) setPeerPass(password);
+    onToast(password ? 'ID ve parola yapıştırıldı' : 'ID yapıştırıldı');
+  };
+
   const clearOrPasteId = async () => {
     if (peerId.trim()) {
       setPeerId('');
+      setPeerPass('');
       return;
     }
     try {
       const t = await navigator.clipboard.readText();
-      setPeerId(t.replace(/\s+/g, ' ').trim());
+      applyPasteToConnect(t);
     } catch {
       onToast('Yapıştırılamadı');
     }
@@ -279,12 +302,13 @@ export function ConnectionHub({
             Bağlantı bekle
           </div>
           <p style={colHint}>
-            ID RustDesk motorundan gelir (sunucuya kayıtlı). Karşı tarafa ID + parolayı iletin.
+            ID sunucuya kayıtlı motordan gelir. Karşı tarafa ID + parolayı iletin (birlikte
+            kopyalayabilirsiniz).
           </p>
 
           <div style={idPanel}>
             <div style={idPanelTop}>
-              <span style={flatLabel}>Deekx ID (motor)</span>
+              <span style={flatLabel}>Deekx ID</span>
               <div style={{ display: 'flex', gap: 6 }}>
                 <button
                   type="button"
@@ -296,9 +320,10 @@ export function ConnectionHub({
                 </button>
                 <button
                   type="button"
-                  onClick={() => void copy(myId)}
+                  onClick={() => void copyIdAndPass()}
                   disabled={!myId}
                   style={copyMini}
+                  title="ID ve parolayı birlikte kopyala"
                 >
                   Kopyala
                 </button>
@@ -318,9 +343,10 @@ export function ConnectionHub({
                   </button>
                   <button
                     type="button"
-                    onClick={() => void copy(myPass)}
-                    disabled={!myPass}
+                    onClick={() => void copyIdAndPass()}
+                    disabled={!myId || !myPass}
                     style={copyMini}
+                    title="ID ve parolayı birlikte kopyala"
                   >
                     Kopyala
                   </button>
@@ -346,7 +372,7 @@ export function ConnectionHub({
             Bağlantı kur
           </div>
           <p style={{ ...colHint, color: 'var(--dx-ink-muted)' }}>
-            Karşı tarafın Deekx ID ve parolasını girin.
+            ID + parolaayı yapıştırın veya girin. Enter: ID → parola → Bağlan.
           </p>
 
           <label style={fieldLabel}>Deekx ID</label>
@@ -355,6 +381,23 @@ export function ConnectionHub({
               className="dx-conn-input"
               value={peerId}
               onChange={(e) => setPeerId(e.target.value)}
+              onPaste={(e) => {
+                const t = e.clipboardData.getData('text');
+                if (t.includes(':') || t.includes('/') || t.includes('\n')) {
+                  e.preventDefault();
+                  applyPasteToConnect(t);
+                  window.setTimeout(() => peerPassRef.current?.focus(), 0);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter') return;
+                e.preventDefault();
+                if (!peerId.replace(/\s+/g, '')) {
+                  onToast('Önce Deekx ID girin');
+                  return;
+                }
+                peerPassRef.current?.focus();
+              }}
               placeholder="351 883 421"
               style={{ ...input, flex: 1 }}
               autoFocus
@@ -362,7 +405,7 @@ export function ConnectionHub({
             <button
               type="button"
               onClick={() => void clearOrPasteId()}
-              title={peerId.trim() ? 'Sil' : 'Yapıştır'}
+              title={peerId.trim() ? 'Sil' : 'ID + parola yapıştır'}
               className="dx-conn-ghost"
               style={sideBtn}
             >
@@ -373,13 +416,17 @@ export function ConnectionHub({
           <label style={fieldLabel}>Deekx parola</label>
           <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
             <input
+              ref={peerPassRef}
               className="dx-conn-input"
               value={peerPass}
               onChange={(e) => setPeerPass(e.target.value)}
               placeholder="Boş = kabul beklenir"
               style={{ ...input, flex: 1 }}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') establish();
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  establish();
+                }
               }}
             />
           </div>

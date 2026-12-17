@@ -1,4 +1,4 @@
-/** Deekx self-host RustDesk (CRM bağımsız). */
+/** Deekx self-host uzak motor (CRM bağımsız). */
 export const RUSTDESK_ID_SERVER =
   import.meta.env.VITE_RUSTDESK_ID_SERVER || 'id.exfinpdks.com';
 
@@ -39,8 +39,8 @@ export function rustdeskConfigPayload(): {
 }
 
 /**
- * RustDesk deploy string: reverse(base64(json)) without `=` padding.
- * Settings → Network → Import server config
+ * Motor deploy string: reverse(base64(json)) without `=` padding.
+ * Network → Import server config
  */
 export function rustdeskDeployString(): string {
   const json = JSON.stringify(rustdeskConfigPayload());
@@ -48,7 +48,7 @@ export function rustdeskDeployString(): string {
   return b64.replace(/=+$/, '').split('').reverse().join('');
 }
 
-/** Human-readable lines for copy/paste into RustDesk Network fields. */
+/** Human-readable lines for Network import fields. */
 export function rustdeskNetworkLines(): string {
   const p = rustdeskConfigPayload();
   return [

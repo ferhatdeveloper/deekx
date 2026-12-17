@@ -1,0 +1,81 @@
+# Deekx Engine build (stub)
+# Full Flutter/Rust desktop build enables when upstream is cloned into
+# vendor/deekx-engine/src (see vendor/deekx-engine/README.md).
+name: Deekx Engine Build
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "vendor/deekx-engine/**"
+      - ".github/workflows/engine-build.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: deekx-engine-windows (placeholder)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Placeholder — build instructions
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "==> Deekx Engine Windows build (stub)"
+          echo "When upstream is present at vendor/deekx-engine/src:"
+          echo "  1. bash vendor/deekx-engine/scripts/apply-branding.sh"
+          echo "  2. Install Rust + Flutter + vcpkg (rustdesk docs)"
+          echo "  3. Build Flutter Windows release for deekx-engine"
+          echo "  4. Upload artifact named: deekx-engine-windows"
+          echo
+          if [[ -f vendor/deekx-engine/src/Cargo.toml ]]; then
+            echo "NOTE: src/ looks vendored — replace this job with real flutter build."
+          else
+            echo "NOTE: src/ empty — scaffold only; skipping real build."
+          fi
+          mkdir -p artifacts
+          echo "Deekx Engine Windows placeholder $(date -u +%Y-%m-%dT%H:%M:%SZ)" > artifacts/README.txt
+
+      - name: Upload artifact deekx-engine-windows
+        uses: actions/upload-artifact@v4
+        with:
+          name: deekx-engine-windows
+          path: artifacts/
+          if-no-files-found: error
+
+  macos:
+    name: deekx-engine-macos (placeholder)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Placeholder — build instructions
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "==> Deekx Engine macOS build (stub)"
+          echo "When upstream is present at vendor/deekx-engine/src:"
+          echo "  1. bash vendor/deekx-engine/scripts/apply-branding.sh"
+          echo "  2. Install Rust + Flutter + Xcode deps (rustdesk docs)"
+          echo "  3. Build Flutter macOS release for deekx-engine"
+          echo "  4. Upload artifact named: deekx-engine-macos"
+          echo
+          if [[ -f vendor/deekx-engine/src/Cargo.toml ]]; then
+            echo "NOTE: src/ looks vendored — replace this job with real flutter build."
+          else
+            echo "NOTE: src/ empty — scaffold only; skipping real build."
+          fi
+          mkdir -p artifacts
+          echo "Deekx Engine macOS placeholder $(date -u +%Y-%m-%dT%H:%M:%SZ)" > artifacts/README.txt
+
+      - name: Upload artifact deekx-engine-macos
+        uses: actions/upload-artifact@v4
+        with:
+          name: deekx-engine-macos
+          path: artifacts/
+          if-no-files-found: error

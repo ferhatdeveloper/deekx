@@ -16,6 +16,7 @@ pub fn run() {
         .manage(lan_discovery::managed_state())
         .invoke_handler(tauri::generate_handler![
             launch_rustdesk,
+            rustdesk_apply_config,
             rustdesk_engine_status,
             rustdesk_get_id,
             rustdesk_set_password,
@@ -78,29 +79,28 @@ fn http_request(
     }))
 }
 
-/// Resolve RustDesk binary: env → Mac .app → bundle → PATH.
+/// Deekx engine binary: env → bundle deekx-engine → legacy names → PATH.
 fn resolve_rustdesk_bin(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    if let Ok(p) = std::env::var("DEEKX_RUSTDESK_PATH") {
-        let path = PathBuf::from(p.trim());
-        if path.is_file() {
-            return Ok(path);
-        }
-    }
-
-    for c in mac_app_candidates() {
-        if c.is_file() {
-            return Ok(c);
+    for key in ["DEEKX_ENGINE_PATH", "DEEKX_RUSTDESK_PATH"] {
+        if let Ok(p) = std::env::var(key) {
+            let path = PathBuf::from(p.trim());
+            if path.is_file() {
+                return Ok(path);
+            }
         }
     }
 
     if let Ok(res) = app.path().resource_dir() {
         let candidates = [
+            res.join("rustdesk").join("deekx-engine.exe"),
+            res.join("rustdesk").join("deekx-engine"),
+            res.join("resources").join("rustdesk").join("deekx-engine.exe"),
+            res.join("resources").join("rustdesk").join("deekx-engine"),
+            res.join("deekx-engine.exe"),
+            res.join("deekx-engine"),
+            // Geçici geriye dönük dosya adları
             res.join("rustdesk").join("rustdesk.exe"),
             res.join("rustdesk").join("rustdesk"),
-            res.join("resources").join("rustdesk").join("rustdesk.exe"),
-            res.join("resources").join("rustdesk").join("rustdesk"),
-            res.join("rustdesk.exe"),
-            res.join("rustdesk"),
         ];
         for c in candidates {
             if c.is_file() {
@@ -111,7 +111,12 @@ fn resolve_rustdesk_bin(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            for name in ["rustdesk.exe", "rustdesk", "RustDesk.exe", "RustDesk"] {
+            for name in [
+                "deekx-engine.exe",
+                "deekx-engine",
+                "rustdesk.exe",
+                "rustdesk",
+            ] {
                 let c = dir.join(name);
                 if c.is_file() {
                     return Ok(c);
@@ -124,12 +129,15 @@ fn resolve_rustdesk_bin(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         }
     }
 
-    which_bin("rustdesk")
-        .or_else(|| which_bin("RustDesk"))
-        .ok_or_else(|| {
-            "RustDesk kurulu değil. https://rustdesk.com/download veya: brew install --cask rustdesk"
-                .into()
-        })
+    for c in mac_app_candidates() {
+        if c.is_file() {
+            return Ok(c);
+        }
+    }
+
+    which_bin("deekx-engine")
+        .or_else(|| which_bin("rustdesk"))
+        .ok_or_else(|| "Deekx motor bulunamadı — deekx-engine paketini kurun".into())
 }
 
 fn mac_app_candidates() -> Vec<PathBuf> {
@@ -140,6 +148,9 @@ fn mac_app_candidates() -> Vec<PathBuf> {
         home.as_ref().map(|h| h.join("Applications")),
     ];
     for base in bases.into_iter().flatten() {
+        // Markalı paket (hedef) + geçici sistem motoru
+        out.push(base.join("Deekx Engine.app/Contents/MacOS/deekx-engine"));
+        out.push(base.join("Deekx.app/Contents/MacOS/deekx-engine"));
         out.push(base.join("RustDesk.app/Contents/MacOS/RustDesk"));
         out.push(base.join("RustDesk.app/Contents/MacOS/rustdesk"));
     }
@@ -218,14 +229,14 @@ fn rustdesk_get_id(app: tauri::AppHandle) -> Result<String, String> {
         })
         .ok_or_else(|| {
             format!(
-                "RustDesk ID okunamadı. Uygulamayı bir kez açıp izinleri verin. Çıktı: {}",
+                "Deekx motor ID okunamadı. Çıktı: {}",
                 text.chars().take(160).collect::<String>()
             )
         })?;
     Ok(id)
 }
 
-/// Kalıcı (unattended) parola — `rustdesk --password <pw>` (yönetici gerekebilir).
+/// Kalıcı (unattended) parola — motor `--password`.
 #[tauri::command]
 fn rustdesk_set_password(app: tauri::AppHandle, password: String) -> Result<(), String> {
     let bin = resolve_rustdesk_bin(&app)?;
@@ -235,14 +246,35 @@ fn rustdesk_set_password(app: tauri::AppHandle, password: String) -> Result<(), 
         .status()
         .map_err(|e| format!("--password çalıştırılamadı: {e}"))?;
     if !status.success() {
-        return Err(
-            "Parola ayarlanamadı — RustDesk kurulu ve yönetici yetkisi gerekebilir.".into(),
-        );
+        return Err("Parola ayarlanamadı — Deekx motor ve yetki gerekli.".into());
     }
     Ok(())
 }
 
-/// Spawn RustDesk sidecar with CLI args. Optionally apply self-host --config once.
+/// Apply self-host config once (no GUI home window).
+#[tauri::command]
+fn rustdesk_apply_config(
+    app: tauri::AppHandle,
+    config_string: Option<String>,
+) -> Result<(), String> {
+    let bin = resolve_rustdesk_bin(&app)?;
+    if let Some(cfg) = config_string.filter(|s| !s.is_empty()) {
+        if !CONFIG_APPLIED.swap(true, Ordering::SeqCst) {
+            let status = Command::new(&bin)
+                .arg("--config")
+                .arg(&cfg)
+                .status()
+                .map_err(|e| format!("--config: {e}"))?;
+            if !status.success() {
+                CONFIG_APPLIED.store(false, Ordering::SeqCst);
+                return Err("Motor config uygulanamadı".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Spawn Deekx engine sidecar. Empty args rejected (avoids opening home UI).
 #[tauri::command]
 fn launch_rustdesk(
     app: tauri::AppHandle,
@@ -255,14 +287,18 @@ fn launch_rustdesk(
     if apply_config.unwrap_or(true) {
         if let Some(cfg) = config_string.filter(|s| !s.is_empty()) {
             if !CONFIG_APPLIED.swap(true, Ordering::SeqCst) {
-                let _ = Command::new(&bin).arg("--config").arg(&cfg).spawn();
+                let _ = Command::new(&bin).arg("--config").arg(&cfg).status();
             }
         }
+    }
+
+    if args.is_empty() {
+        return Err("Motor boş argümanla başlatılmaz (ana pencere engellendi)".into());
     }
 
     let mut cmd = Command::new(&bin);
     cmd.args(&args);
     cmd.spawn()
-        .map_err(|e| format!("RustDesk başlatılamadı ({}): {e}", bin.display()))?;
+        .map_err(|e| format!("Deekx motor başlatılamadı ({}): {e}", bin.display()))?;
     Ok(())
 }

@@ -7,7 +7,7 @@ import {
 } from '../lib/config';
 import { isMobileUa, rustdeskStoreUrl } from '../lib/rustdesk';
 
-/** Mobil / PWA: self-host QR + deploy string + RustDesk indir. */
+/** Mobil / PWA: self-host QR + deploy string + motor istemci. */
 export function EngineSetupPanel({ onToast }: { onToast: (msg: string) => void }) {
   const [copied, setCopied] = useState<'deploy' | 'lines' | null>(null);
   const mobile = isMobileUa();
@@ -32,16 +32,16 @@ export function EngineSetupPanel({ onToast }: { onToast: (msg: string) => void }
 
   return (
     <div style={root}>
-      <h3 style={title}>RustDesk sunucu kurulumu</h3>
+      <h3 style={title}>Deekx motor — sunucu</h3>
       <p style={hint}>
-        Mobilde Deekx oturumu resmi RustDesk uygulamasında açılır. Önce aynı ID sunucusunu
-        ayarlayın (Network → Import), sonra Bağlan.
+        Mobilde oturum Deekx motor istemcisinde açılır. Önce aynı ID sunucusunu içe aktarın
+        (Network → Import), sonra Bağlan.
       </p>
 
       <div style={qrWrap}>
-        <img src={qrImg} alt="RustDesk sunucu QR" width={180} height={180} style={qrImgStyle} />
+        <img src={qrImg} alt="Deekx sunucu QR" width={180} height={180} style={qrImgStyle} />
         <p style={{ ...hint, margin: '10px 0 0', textAlign: 'center' }}>
-          QR’ı RustDesk uygulamasıyla tarayın
+          QR’ı motor uygulamasıyla tarayın
         </p>
       </div>
 
@@ -70,10 +70,10 @@ export function EngineSetupPanel({ onToast }: { onToast: (msg: string) => void }
         rel="noreferrer"
         style={storeLink}
       >
-        RustDesk indir
+        Motor istemcisini indir
       </a>
       <p style={{ ...hint, marginTop: 8 }}>
-        Android 1.4.9+: deep link ile sunucu ayarı kapalı olabilir — Import / QR kullanın.
+        Android: deep link ile sunucu ayarı kapalı olabilir — Import / QR kullanın.
       </p>
     </div>
   );

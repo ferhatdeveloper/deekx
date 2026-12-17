@@ -1,0 +1,53 @@
+# Upstream source may be cloned locally; prefer submodule or documented clone.
+# Do not commit build outputs or vendor binaries.
+
+# Rust
+src/target/
+**/target/
+**/*.rlib
+**/*.rmeta
+
+# Flutter / Dart
+src/flutter/.dart_tool/
+src/flutter/build/
+src/flutter/.flutter-plugins
+src/flutter/.flutter-plugins-dependencies
+src/flutter/.packages
+**/ephemeral/
+
+# Desktop build artifacts
+*.exe
+*.msi
+*.msix
+*.dmg
+*.app
+*.AppImage
+*.deb
+*.rpm
+*.apk
+*.aab
+*.ipa
+*.so
+*.dylib
+*.dll
+*.pdb
+
+# IDE / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Local secrets / keys
+*.pem
+*.p12
+*.keystore
+.env
+.env.*
+
+# Generated branding outputs (keep sources in main repo branding/)
+dist/
+out/
+artifacts/
+release/

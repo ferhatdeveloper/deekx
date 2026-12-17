@@ -69,7 +69,7 @@ export function OfferAcceptModal({
         <h2 style={{ margin: '0 0 8px', fontSize: 18, fontWeight: 700 }}>{title}</h2>
         <p style={{ margin: '0 0 18px', fontSize: 14, color: 'var(--dx-ink-muted)', lineHeight: 1.5 }}>
           <strong style={{ color: 'var(--dx-ink)' }}>{contact.name}</strong> size {detail}{' '}
-          teklifi gönderdi. Kabul ederseniz RustDesk oturumu başlar.
+          teklifi gönderdi. Kabul ederseniz Deekx oturumu başlar.
         </p>
         <div style={{ display: 'flex', gap: 10 }}>
           <button

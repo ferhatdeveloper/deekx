@@ -6,7 +6,7 @@ export type Contact = {
   presence: Presence;
   favorite?: boolean;
   unread?: number;
-  /** RustDesk / Deekx uzak ID — bağlanmak için */
+  /** Uzak Deekx motor ID — bağlanmak için */
   rustdeskId?: string;
   /** Sürekli erişim parolası (unattended) */
   unattendedPassword?: string;

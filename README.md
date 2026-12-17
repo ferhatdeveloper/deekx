@@ -1,15 +1,15 @@
 # Deekx
 
-Alpemix benzeri **uzak destek istemcisi** — hibrit **RustDesk** motoru.
+Alpemix benzeri **uzak destek istemcisi** — hibrit **Deekx motor** (uzak motor).
 
 - **Listem** — gruplar, sağ tık menü, kullanıcı/grup CRUD
 - **Mesajlar** — yazışma + Destek / İzleme + dosya / terminal / port / kamera / RDP
 - **Talepler** — müşteri bağlantı talepleri; sürekli erişim parolası
 - **Bağlantı ekranı** — Bekle|Kur, oturum tipi, Geçmiş, CRM, Motor (QR / deploy)
 - **CRM** — giriş sonrası firma seçimi + uzak destek kaydı
-- **Motor** — masaüstü sidecar CLI; mobil deep link + resmi RustDesk app
+- **Motor** — masaüstü sidecar CLI; mobil deep link + uzak motor uygulaması
 
-Detay: [`docs/RUSTDESK_ENGINE.md`](docs/RUSTDESK_ENGINE.md) · Üretim cutover: [`docs/GO_LIVE.md`](docs/GO_LIVE.md)
+Detay: [`docs/DEEKX_ENGINE.md`](docs/DEEKX_ENGINE.md) · Üretim cutover: [`docs/GO_LIVE.md`](docs/GO_LIVE.md)
 
 ## Geliştirme (web UI)
 
@@ -24,26 +24,28 @@ Tarayıcı: http://localhost:1420
 ## Masaüstü (Tauri + sidecar)
 
 ```bash
-# Opsiyonel: resmi rustdesk.exe
-cp /path/to/rustdesk.exe src-tauri/resources/rustdesk/rustdesk.exe
+# Opsiyonel: Deekx Engine binary
+cp /path/to/deekx-engine.exe src-tauri/resources/rustdesk/deekx-engine.exe
 
 npm install
 npm run tauri:dev
 npm run tauri:build
 ```
 
-Binary yoksa PATH’teki `rustdesk` veya `DEEKX_RUSTDESK_PATH` kullanılır; yoksa deep link’e düşülür.
+Binary yoksa PATH’teki `deekx-engine` / `rustdesk` veya `DEEKX_ENGINE_PATH` / `DEEKX_RUSTDESK_PATH` kullanılır; yoksa deep link’e düşülür.
 
 ## CI (GitHub Actions)
 
 `main` push / PR / manuel: **Web**, **Windows** (NSIS+MSI), **Android** APK → Artifacts.
+
+Opsiyonel: `DEEKX_ENGINE_ARTIFACT` ile Windows job’a `deekx-engine.exe` indirilebilir (varsayılan kapalı; build motorsuz da çalışır).
 
 Repo: https://github.com/ferhatdeveloper/deekx
 
 ## Windows paket
 
 ```bash
-DEEKX_RUSTDESK_SRC=/path/to/rustdesk.exe npm run package:windows
+DEEKX_ENGINE_SRC=/path/to/deekx-engine.exe npm run package:windows
 ```
 
 ## Yapılandırma
@@ -54,13 +56,13 @@ DEEKX_RUSTDESK_SRC=/path/to/rustdesk.exe npm run package:windows
 | `VITE_CRM_API_BASE` | Opsiyonel CRM (`off` = kapalı) |
 | `VITE_RUSTDESK_ID_SERVER` | hbbs host |
 | `VITE_RUSTDESK_PUB_KEY` | hbbs public key |
-| `DEEKX_RUSTDESK_PATH` | sidecar binary yolu (runtime) |
+| `DEEKX_ENGINE_PATH` | sidecar binary yolu (runtime; `DEEKX_RUSTDESK_PATH` de kabul) |
 
 SaaS: [`docs/MERKEZ_SAAS.md`](docs/MERKEZ_SAAS.md) — CRM zorunlu değil.
 
 ## AGPL
 
-RustDesk motoru AGPL-3.0. Sidecar dağıtımında kaynak bildirimi gerekir — `docs/RUSTDESK_ENGINE.md`.
+Uzak motor upstream’i AGPL-3.0 (RustDesk). Sidecar dağıtımında kaynak bildirimi gerekir — `docs/DEEKX_ENGINE.md`.
 
 ## Marka
 

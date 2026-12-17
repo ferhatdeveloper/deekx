@@ -12,7 +12,7 @@ import {
   setLocalPassword,
 } from './localSession';
 
-/** RustDesk oturum tipleri (CLI + deep link). */
+/** Deekx motor oturum tipleri (CLI + deep link). */
 export type SessionMode =
   | 'control'
   | 'view'
@@ -137,51 +137,49 @@ function isTauri(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
-/** RustDesk motorunun ürettiği peer ID (`--get-id`). */
+/** Deekx motor peer ID (`--get-id`). */
 export async function fetchRustDeskId(): Promise<{
   ok: boolean;
   id?: string;
   error?: string;
 }> {
   if (!isTauri()) {
-    return { ok: false, error: 'RustDesk ID yalnızca masaüstü (Tauri) motorundan okunur' };
+    return { ok: false, error: 'Motor ID yalnızca masaüstü uygulamasından okunur' };
   }
   try {
     const { invoke } = await import('@tauri-apps/api/core');
     const id = await invoke<string>('rustdesk_get_id');
     const clean = String(id || '').replace(/\D/g, '');
-    if (clean.length < 6) return { ok: false, error: 'Geçersiz RustDesk ID' };
+    if (clean.length < 6) return { ok: false, error: 'Geçersiz motor ID' };
     return { ok: true, id: clean };
   } catch (e) {
     return {
       ok: false,
-      error: e instanceof Error ? e.message : 'RustDesk ID alınamadı',
+      error: e instanceof Error ? e.message : 'Motor ID alınamadı',
     };
   }
 }
 
-/** Motoru arka planda ayağa kaldır + self-host config uygula. */
+/** Self-host config uygula — ana pencere açılmaz. */
 export async function ensureRustDeskEngine(): Promise<{ ok: boolean; error?: string }> {
   if (!isTauri()) return { ok: false, error: 'Masaüstü gerekli' };
   try {
     const { invoke } = await import('@tauri-apps/api/core');
-    await invoke('launch_rustdesk', {
-      args: [] as string[],
-      applyConfig: true,
+    await invoke('rustdesk_apply_config', {
       configString: rustdeskDeployString(),
     });
     return { ok: true };
   } catch (e) {
     return {
       ok: false,
-      error: e instanceof Error ? e.message : 'RustDesk başlatılamadı',
+      error: e instanceof Error ? e.message : 'Motor yapılandırılamadı',
     };
   }
 }
 
 /**
- * Deekx ID = RustDesk peer ID (ID sunucusuna kayıtlı).
- * Parolayı da motora yazar (sürekli erişim).
+ * Deekx ID = sunucuya kayıtlı motor peer ID.
+ * Parolayı motora yazar (sürekli erişim).
  */
 export async function syncIdFromRustDeskEngine(): Promise<{
   ok: boolean;
@@ -192,13 +190,11 @@ export async function syncIdFromRustDeskEngine(): Promise<{
     return { ok: false, error: 'Motor yalnızca masaüstünde' };
   }
   await ensureRustDeskEngine();
-  // hbbs kaydı için kısa bekleme
-  await new Promise((r) => setTimeout(r, 800));
   const got = await fetchRustDeskId();
   if (!got.ok || !got.id) {
     return {
       ok: false,
-      error: got.error || 'RustDesk ID alınamadı — motor kurulu mu?',
+      error: got.error || 'Motor ID alınamadı — deekx-engine kurulu mu?',
     };
   }
   const id = setLocalId(got.id);
@@ -206,13 +202,12 @@ export async function syncIdFromRustDeskEngine(): Promise<{
   setLocalPassword(pw);
   const setPw = await setRustDeskPassword(pw);
   if (!setPw.ok) {
-    // ID yine de geçerli; parola uyarısı üst katmanda
     return { ok: true, id, error: setPw.error };
   }
   return { ok: true, id };
 }
 
-/** Kalıcı RustDesk parolası (`--password`). */
+/** Kalıcı motor parolası (`--password`). */
 export async function setRustDeskPassword(
   password: string
 ): Promise<{ ok: boolean; error?: string }> {
