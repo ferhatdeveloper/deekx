@@ -252,6 +252,10 @@ export function ConnectionHub({
       onToast('Önce karşı tarafın Deekx ID’sini girin');
       return;
     }
+    if (!/^\d{9,}$/.test(id)) {
+      onToast('Geçersiz ID — sunucuya kayıtlı 9+ haneli motor ID girin (placeholder değil)');
+      return;
+    }
     if (isSelfDeekxId(id, myId)) {
       onToast('Kendi cihazınıza bağlanamazsınız');
       return;
@@ -403,7 +407,7 @@ export function ConnectionHub({
                 }
                 peerPassRef.current?.focus();
               }}
-              placeholder="351 883 421"
+              placeholder="Örn. 1935410842"
               style={{ ...input, flex: 1 }}
               autoFocus
             />

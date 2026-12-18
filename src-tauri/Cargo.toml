@@ -1,6 +1,6 @@
 [package]
 name = "deekx"
-version = "0.1.2"
+version = "0.1.3"
 description = "Deekx — Alpemix-benzeri uzak destek"
 authors = ["Deekx"]
 edition = "2021"

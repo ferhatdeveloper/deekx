@@ -18,10 +18,12 @@ const PREF_KEY = 'deekx.autoRecordOnConnect';
 export function getAutoRecordPref(): boolean {
   try {
     const v = localStorage.getItem(PREF_KEY);
-    if (v === null) return true; // varsayılan: açık
+    // Varsayılan KAPALI — WebView getDisplayMedia diyaloğu (tauri.localhost)
+    // uzak masaüstü bağlantısı değildir; kullanıcı istemeden açılmasın.
+    if (v === null) return false;
     return v === '1';
   } catch {
-    return true;
+    return false;
   }
 }
 
@@ -83,8 +85,8 @@ function downloadBlob(blob: Blob, name: string) {
 }
 
 /**
- * Ekran paylaşımı ister ve kayda başlar.
- * Kullanıcı tarayıcı/OS diyaloğunda uzak oturum penceresini seçmeli.
+ * Yerel oturum kaydı (WebView getDisplayMedia) — uzak masaüstü paylaşımı DEĞİL.
+ * OS/WebView güvenlik diyaloğu atlanamaz; mümkünse tüm ekranı tercih eder.
  */
 export async function startSessionRecording(peerLabel: string): Promise<{ ok: boolean; error?: string }> {
   if (active) {
@@ -96,10 +98,19 @@ export async function startSessionRecording(peerLabel: string): Promise<{ ok: bo
 
   state = 'requesting';
   try {
-    const stream = await navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: 15 },
+    // Chromium tercihleri: tüm ekran; diyalog OS güvenlik nedeniyle yine çıkabilir
+    const displayOpts = {
+      video: {
+        frameRate: 15,
+        displaySurface: 'monitor',
+      },
       audio: false,
-    });
+      preferCurrentTab: false,
+      selfBrowserSurface: 'exclude',
+      surfaceSwitching: 'exclude',
+      monitorTypeSurfaces: 'include',
+    } as DisplayMediaStreamOptions;
+    const stream = await navigator.mediaDevices.getDisplayMedia(displayOpts);
 
     const mime = pickMime();
     const chunks: Blob[] = [];
