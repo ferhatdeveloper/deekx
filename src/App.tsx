@@ -14,7 +14,6 @@ import { RecordingBar } from './components/RecordingBar';
 import { TenantSwitcher } from './components/TenantSwitcher';
 import { ConnectionScreen } from './components/ConnectionScreen';
 import { IncomingAcceptDialog } from './components/IncomingAcceptDialog';
-import { SessionWindow } from './components/SessionWindow';
 import type { ChatMessage, Contact, ContactGroup, OfferKind, Presence } from './data/types';
 import {
   createRequest,
@@ -53,6 +52,40 @@ type Tab = 'list' | 'messages' | 'requests';
 type AppMode = 'tech' | 'client';
 /** Bağlantı kabuğu / Listem / ayrı oturum penceresi. */
 type ShellView = 'connect' | 'app' | 'session';
+
+function isTauriDesktop(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+/** Eski yer tutucu oturum pencerelerini kapat; uzak masaüstü motor penceresindedir. */
+async function closePlaceholderSessionWindows(): Promise<void> {
+  if (!isTauriDesktop()) return;
+  try {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    const { getAllWebviewWindows } = await import('@tauri-apps/api/webviewWindow');
+    const current = getCurrentWindow();
+    const params = new URLSearchParams(window.location.search);
+    const leftover =
+      current.label.startsWith('session-') || params.get('shell') === 'session';
+    if (leftover) {
+      try {
+        const { invoke } = await import('@tauri-apps/api/core');
+        await invoke('focus_engine_session');
+      } catch {
+        /* motor penceresi henüz doğmamış olabilir */
+      }
+      await current.close();
+      return;
+    }
+    for (const w of await getAllWebviewWindows()) {
+      if (w.label.startsWith('session-')) {
+        await w.close();
+      }
+    }
+  } catch {
+    /* kapatılamazsa ana pencere açık kalır */
+  }
+}
 
 function shellFromUrl(): ShellView {
   try {
@@ -116,31 +149,6 @@ export default function App() {
   const { tenant, refresh: refreshTenant } = useTenant();
   const [mode, setMode] = useState<AppMode>(() => initialMode());
   const [shell, setShell] = useState<ShellView>(() => shellFromUrl());
-  const sessionPeer = useMemo(() => {
-    try {
-      return new URLSearchParams(window.location.search).get('peer') || '';
-    } catch {
-      return '';
-    }
-  }, []);
-  const sessionMode = useMemo((): SessionMode => {
-    try {
-      const m = new URLSearchParams(window.location.search).get('mode');
-      if (
-        m === 'view' ||
-        m === 'file' ||
-        m === 'terminal' ||
-        m === 'portForward' ||
-        m === 'camera' ||
-        m === 'rdp'
-      ) {
-        return m;
-      }
-    } catch {
-      /* ignore */
-    }
-    return 'control';
-  }, []);
   const [tab, setTab] = useState<Tab>('list');
   const [groups, setGroups] = useState<ContactGroup[]>(() => loadGroups());
   const [requests, setRequests] = useState<ConnectionRequest[]>(() => loadRequests());
@@ -246,6 +254,10 @@ export default function App() {
     window.addEventListener('deekx-crm-session', sync);
     return () => window.removeEventListener('deekx-crm-session', sync);
   }, [refreshTenant]);
+
+  useEffect(() => {
+    void closePlaceholderSessionWindows();
+  }, [shell]);
 
   // Firma girişi yoksa Listem’e izin yok
   useEffect(() => {
@@ -400,6 +412,7 @@ export default function App() {
       setToast(launched.error || 'Uzak masaüstü açılamadı');
       return;
     }
+    await closePlaceholderSessionWindows();
     let controlHint = '';
     try {
       const { invoke } = await import('@tauri-apps/api/core');
@@ -950,12 +963,7 @@ export default function App() {
   const fd = formFields();
 
   if (shell === 'session') {
-    return (
-      <SessionWindow
-        peerId={sessionPeer || mySessionId}
-        mode={sessionMode}
-      />
-    );
+    return null;
   }
 
   if (mode === 'client') {

@@ -1,4 +1,3 @@
-import { formatSessionId } from './localSession';
 import type { SessionMode } from './rustdesk';
 
 function isTauri(): boolean {
@@ -6,8 +5,8 @@ function isTauri(): boolean {
 }
 
 /**
- * Mac/Windows: oturum için ayrı native pencere.
- * Tarayıcı: aynı sekmede session shell’e düşer.
+ * Yer tutucu oturum penceresi açılmaz.
+ * Uzak masaüstü motorun native Deekx penceresinde akar.
  */
 export async function openSessionWindow(opts: {
   peerId: string;
@@ -17,63 +16,31 @@ export async function openSessionWindow(opts: {
   const id = opts.peerId.replace(/\s+/g, '');
   if (!id) return { ok: false, via: 'navigate', error: 'Deekx ID gerekli' };
 
-  const mode = opts.mode || 'control';
-  const qs = new URLSearchParams({
-    shell: 'session',
-    peer: id,
-    mode,
-  });
-  if (opts.password) qs.set('pw', '1'); // parola URL’ye yazılmaz
-
   if (isTauri()) {
     try {
-      const { WebviewWindow, getAllWebviewWindows } = await import(
+      const { getAllWebviewWindows } = await import(
         '@tauri-apps/api/webviewWindow'
       );
-      const label = `session-${id}`;
-      const existing = (await getAllWebviewWindows()).find((w) => w.label === label);
-      if (existing) {
-        await existing.setFocus();
-        return { ok: true, via: 'window' };
+      for (const w of await getAllWebviewWindows()) {
+        if (w.label.startsWith('session-')) {
+          await w.close();
+        }
       }
-      const win = new WebviewWindow(label, {
-        title: `Deekx — ${formatSessionId(id)}`,
-        url: `index.html?${qs.toString()}`,
-        width: 1100,
-        height: 720,
-        minWidth: 720,
-        minHeight: 480,
-        center: true,
-        focus: true,
-        decorations: true,
-        resizable: true,
-      });
-      await new Promise<void>((resolve, reject) => {
-        win.once('tauri://created', () => resolve());
-        win.once('tauri://error', (e) =>
-          reject(new Error(String((e as { payload?: unknown }).payload || 'Pencere açılamadı')))
-        );
-      });
+      try {
+        const { invoke } = await import('@tauri-apps/api/core');
+        await invoke('focus_engine_session');
+      } catch {
+        /* motor penceresi sonra öne gelir */
+      }
       return { ok: true, via: 'window' };
     } catch (e) {
       return {
         ok: false,
         via: 'window',
-        error: e instanceof Error ? e.message : 'Oturum penceresi açılamadı',
+        error: e instanceof Error ? e.message : 'Yer tutucu pencere kapatılamadı',
       };
     }
   }
 
-  try {
-    const u = new URL(window.location.href);
-    u.search = qs.toString();
-    window.location.assign(u.toString());
-    return { ok: true, via: 'navigate' };
-  } catch (e) {
-    return {
-      ok: false,
-      via: 'navigate',
-      error: e instanceof Error ? e.message : 'Yönlendirme başarısız',
-    };
-  }
+  return { ok: true, via: 'navigate' };
 }
