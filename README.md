@@ -48,6 +48,8 @@ Repo: https://github.com/ferhatdeveloper/deekx
 DEEKX_ENGINE_SRC=/path/to/deekx-engine.exe npm run package:windows
 ```
 
+NSIS kurulum (`Deekx_*_x64-setup.exe`) kullanıcı klasörüne (`%LOCALAPPDATA%\Deekx`) yazar. Kurulum ve kaldırma öncesi `deekx.exe` ile `deekx-engine.exe` kapatılır; kilitli motor DLL’lerinde yeniden deneme vardır. Eski 0.1.10 kurulumunda “Error opening file for writing” görürseniz Deekx’i kapatıp Görev Yöneticisi’nde bu iki süreci sonlandırın, **Yoksay** kullanmayın.
+
 ## Yapılandırma
 
 | Değişken | Açıklama |

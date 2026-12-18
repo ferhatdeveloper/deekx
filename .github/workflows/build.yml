@@ -180,6 +180,17 @@ jobs:
           } else {
             Write-Host "WARN: frontend prefs henüz yok (WebView CI kısıtı olabilir)"
           }
+          # Motor ayaktayken üzerine kurulum: 0.1.10 kilit hatası burada kırılırdı.
+          $engineProc = Get-Process | Where-Object { $_.Name -match 'deekx-engine|rustdesk' } | Select-Object -First 1
+          if (-not $engineProc) {
+            Start-Process -FilePath $eng -ArgumentList "--server" -WorkingDirectory (Split-Path $eng)
+            Start-Sleep -Seconds 4
+          }
+          $upgrade = Start-Process -FilePath $setup.FullName -ArgumentList "/S" -Wait -PassThru
+          if ($upgrade.ExitCode -ne 0) { throw "Çalışan motor varken sessiz yükseltme başarısız: $($upgrade.ExitCode)" }
+          if (-not (Test-Path $eng)) { throw "Yükseltme sonrası sidecar yok: $eng" }
+          $dll = Get-ChildItem (Join-Path $inst "resources\rustdesk") -Filter "*.dll" | Select-Object -First 1
+          if (-not $dll) { throw "Yükseltme sonrası motor DLL yok" }
           Get-Process | Where-Object { $_.Name -match 'deekx|RustDesk|rustdesk' } | Stop-Process -Force -ErrorAction SilentlyContinue
 
       - name: Upload Windows artifacts
