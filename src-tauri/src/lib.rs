@@ -948,8 +948,9 @@ fn brand_macos_engine_best_effort(app: &tauri::AppHandle) {
                 .args(["-replace", "CFBundleDisplayName", "-string", "Deekx"])
                 .arg(&plist)
                 .status();
+            // Süreç adı DeekxEngine kalsın — host uygulama "Deekx" ile karışmasın.
             let _ = Command::new("plutil")
-                .args(["-replace", "CFBundleName", "-string", "Deekx"])
+                .args(["-replace", "CFBundleName", "-string", "DeekxEngine"])
                 .arg(&plist)
                 .status();
             if deekx_bin.is_file() {
