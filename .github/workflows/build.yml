@@ -17,8 +17,9 @@ env:
   VITE_RUSTDESK_ID_SERVER: id.exfinpdks.com
   VITE_RUSTDESK_RELAY_SERVER: relay.exfinpdks.com
   VITE_RUSTDESK_PUB_KEY: HROZ0LJA3iFUR7BfH3Yo5fDZWbJ0sUR4hjjVZT2GPW4=
-  # Geçici: branded engine CI hazır olana kadar upstream Windows binary (AGPL)
-  DEEKX_ENGINE_FALLBACK_URL: https://github.com/rustdesk/rustdesk/releases/download/1.5.5/rustdesk-1.5.5-x86_64.exe
+  # Geçici: branded engine CI hazır olana kadar upstream Windows MSI (AGPL).
+  # Kurulum exe sidecar olursa --server ayakta kalmaz; MSI içinden gerçek binary çıkarılır.
+  DEEKX_ENGINE_FALLBACK_MSI: https://github.com/rustdesk/rustdesk/releases/download/1.5.5/rustdesk-1.5.5-x86_64.msi
 
 jobs:
   web:
@@ -48,24 +49,57 @@ jobs:
       # 1) Repo variable DEEKX_ENGINE_ARTIFACT (markalı CI artifact URL) — tercih
       # 2) Yoksa upstream RustDesk Windows x64 (AGPL) — bağlantı çalışsın diye geçici
       - name: Download deekx-engine sidecar
-        shell: bash
+        shell: pwsh
         env:
           DEEKX_ENGINE_ARTIFACT: ${{ vars.DEEKX_ENGINE_ARTIFACT }}
-          DEEKX_ENGINE_FALLBACK_URL: ${{ env.DEEKX_ENGINE_FALLBACK_URL }}
+          DEEKX_ENGINE_FALLBACK_MSI: ${{ env.DEEKX_ENGINE_FALLBACK_MSI }}
         run: |
-          set -euo pipefail
-          mkdir -p src-tauri/resources/rustdesk
-          URL="${DEEKX_ENGINE_ARTIFACT:-}"
-          if [[ -z "$URL" ]]; then
-            URL="$DEEKX_ENGINE_FALLBACK_URL"
-            echo "WARN: DEEKX_ENGINE_ARTIFACT yok — fallback: $URL"
-          else
-            echo "Using DEEKX_ENGINE_ARTIFACT"
-          fi
-          curl -fsSL "$URL" -o src-tauri/resources/rustdesk/deekx-engine.exe
-          cp -f src-tauri/resources/rustdesk/deekx-engine.exe src-tauri/resources/rustdesk/rustdesk.exe
-          ls -la src-tauri/resources/rustdesk/
-          test -s src-tauri/resources/rustdesk/deekx-engine.exe
+          $ErrorActionPreference = "Stop"
+          $dest = Join-Path $env:GITHUB_WORKSPACE "src-tauri/resources/rustdesk"
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          $artifact = $env:DEEKX_ENGINE_ARTIFACT
+          if ($artifact) {
+            Write-Host "Using DEEKX_ENGINE_ARTIFACT"
+            $tmp = Join-Path $env:RUNNER_TEMP "deekx-engine-artifact"
+            New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+            $download = Join-Path $tmp "engine.bin"
+            Invoke-WebRequest -Uri $artifact -OutFile $download
+            if ($artifact -match '\.zip($|\?)') {
+              Expand-Archive -Force $download (Join-Path $tmp "unz")
+              Copy-Item -Force -Recurse (Join-Path $tmp "unz\*") $dest
+            } elseif ($artifact -match '\.msi($|\?)') {
+              $extract = Join-Path $tmp "msi"
+              New-Item -ItemType Directory -Force -Path $extract | Out-Null
+              Start-Process msiexec.exe -Wait -ArgumentList @("/a", $download, "/qn", "TARGETDIR=$extract")
+              $exe = Get-ChildItem -Path $extract -Recurse -Filter "rustdesk.exe" | Select-Object -First 1
+              if (-not $exe) { $exe = Get-ChildItem -Path $extract -Recurse -Filter "*.exe" | Select-Object -First 1 }
+              if (-not $exe) { throw "MSI artifact içinde motor exe yok" }
+              Copy-Item -Force -Recurse (Join-Path $exe.Directory.FullName "*") $dest
+            } else {
+              Copy-Item -Force $download (Join-Path $dest "deekx-engine.exe")
+            }
+          } else {
+            Write-Host "WARN: DEEKX_ENGINE_ARTIFACT yok — MSI fallback"
+            $msi = Join-Path $env:RUNNER_TEMP "rustdesk.msi"
+            Invoke-WebRequest -Uri $env:DEEKX_ENGINE_FALLBACK_MSI -OutFile $msi
+            $extract = Join-Path $env:RUNNER_TEMP "rustdesk-msi"
+            New-Item -ItemType Directory -Force -Path $extract | Out-Null
+            Start-Process msiexec.exe -Wait -ArgumentList @("/a", $msi, "/qn", "TARGETDIR=$extract")
+            $exe = Get-ChildItem -Path $extract -Recurse -Filter "rustdesk.exe" | Select-Object -First 1
+            if (-not $exe) { $exe = Get-ChildItem -Path $extract -Recurse -Filter "RustDesk.exe" | Select-Object -First 1 }
+            if (-not $exe) { throw "RustDesk MSI içinden rustdesk.exe çıkmadı" }
+            Copy-Item -Force -Recurse (Join-Path $exe.Directory.FullName "*") $dest
+          }
+          $engine = Get-ChildItem -Path $dest -Filter "deekx-engine.exe" -ErrorAction SilentlyContinue
+          if (-not $engine) {
+            $srcExe = Get-ChildItem -Path $dest -Filter "*.exe" | Where-Object { $_.Name -match '^(rustdesk|RustDesk|deekx-engine)\.exe$' } | Select-Object -First 1
+            if (-not $srcExe) { throw "sidecar exe yok" }
+            Copy-Item -Force $srcExe.FullName (Join-Path $dest "deekx-engine.exe")
+          }
+          Get-ChildItem $dest | Format-Table Name, Length
+          if (-not (Test-Path (Join-Path $dest "deekx-engine.exe"))) { throw "deekx-engine.exe yok" }
+          $dll = Get-ChildItem -Path $dest -Filter "*.dll" | Select-Object -First 1
+          if (-not $dll) { throw "sidecar DLL yok — kurulum exe paketlenmiş olabilir" }
 
       - uses: actions/setup-node@v4
         with:

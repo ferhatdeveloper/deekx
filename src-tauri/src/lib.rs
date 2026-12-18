@@ -299,20 +299,224 @@ fn rustdesk_get_id(app: tauri::AppHandle) -> Result<String, String> {
     )
 }
 
-/// Kalıcı (unattended) parola — motor `--password` (gizli).
+fn sanitize_id_server_host(raw: &str) -> String {
+    let mut host = raw.trim().to_string();
+    let lower = host.to_ascii_lowercase();
+    for prefix in ["https://", "http://"] {
+        if lower.starts_with(prefix) {
+            host = host[prefix.len()..].to_string();
+            break;
+        }
+    }
+    if let Some((h, _)) = host.split_once('/') {
+        host = h.to_string();
+    }
+    if let Some((h, port)) = host.rsplit_once(':') {
+        if !h.is_empty() && port.chars().all(|c| c.is_ascii_digit()) {
+            host = h.to_string();
+        }
+    }
+    let host = host.trim().trim_matches('.').to_string();
+    let lower = host.to_ascii_lowercase();
+    if host.is_empty()
+        || lower.contains("tauri.localhost")
+        || lower == "localhost"
+        || lower.starts_with("127.")
+        || lower == "::1"
+        || host.contains(' ')
+    {
+        return "id.exfinpdks.com".into();
+    }
+    host
+}
+
+fn toml_escape_single(val: &str) -> String {
+    val.replace('\\', "\\\\").replace('\'', "\\'")
+}
+
+fn read_toml_quoted(text: &str, key: &str) -> Option<String> {
+    for line in text.lines() {
+        let t = line.trim();
+        for quote in ['\'', '"'] {
+            let prefix = format!("{key} = {quote}");
+            if let Some(rest) = t.strip_prefix(&prefix) {
+                if let Some(v) = rest.strip_suffix(quote) {
+                    return Some(v.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn replace_toml_quoted(src: &str, key: &str, val: &str) -> String {
+    let escaped = toml_escape_single(val);
+    let mut out = String::with_capacity(src.len() + escaped.len() + 16);
+    let mut found = false;
+    for line in src.lines() {
+        let trimmed = line.trim_start();
+        let is_key = trimmed.starts_with(&format!("{key} = '"))
+            || trimmed.starts_with(&format!("{key} = \""));
+        if is_key {
+            out.push_str(&format!("{key} = '{escaped}'"));
+            out.push('\n');
+            found = true;
+        } else {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    if !found {
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(&format!("{key} = '{escaped}'\n"));
+    }
+    out
+}
+
+/// Taşınabilir motor `--password` kurulum+admin ister ve çoğu kez exit 0 döner.
+/// 1.5.5 kalıcı parolayı RustDesk.toml içinden okur.
+fn write_engine_permanent_password(password: &str) -> Result<bool, String> {
+    let password = password.trim();
+    if password.len() < 4 {
+        return Err("Parola en az 4 karakter olmalı".into());
+    }
+    let path = engine_prefs_id_path().ok_or("Motor prefs yolu bulunamadı")?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("prefs dizin: {e}"))?;
+    }
+    let mut text = if path.is_file() {
+        std::fs::read_to_string(&path).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let current = read_toml_quoted(&text, "password").unwrap_or_default();
+    let stamp_path = path.with_file_name("deekx-password.stamp");
+    let stamp = std::fs::read_to_string(&stamp_path).unwrap_or_default();
+    if current == password || (!current.is_empty() && stamp.trim() == password) {
+        let _ = std::fs::write(&stamp_path, password);
+        return Ok(false);
+    }
+    text = replace_toml_quoted(&text, "password", password);
+    std::fs::write(&path, text).map_err(|e| format!("parola yazılamadı: {e}"))?;
+    let _ = std::fs::write(&stamp_path, password);
+    Ok(true)
+}
+
+fn engine_server_running() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let rustdesk = Command::new("pgrep")
+            .args(["-f", "RustDesk --server"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        let deekx = Command::new("pgrep")
+            .args(["-f", "deekx-engine --server"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        rustdesk || deekx
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let mut cmd = Command::new("powershell");
+        cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match '--server' -and ($_.Name -match 'deekx-engine|rustdesk|RustDesk') } | Select-Object -First 1 | ForEach-Object { 'yes' }",
+        ]);
+        configure_engine_cmd(&mut cmd, false);
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        cmd.output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).contains("yes"))
+            .unwrap_or(false)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        Command::new("pgrep")
+            .args(["-f", "--server"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
+}
+
+fn stop_engine_server() {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = Command::new("pkill")
+            .args(["-f", "RustDesk --server"])
+            .status();
+        let _ = Command::new("pkill")
+            .args(["-f", "deekx-engine --server"])
+            .status();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let mut cmd = Command::new("powershell");
+        cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match '--server' -and ($_.Name -match 'deekx-engine|rustdesk|RustDesk') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
+        ]);
+        configure_engine_cmd(&mut cmd, true);
+        let _ = cmd.status();
+    }
+    SERVER_SPAWNED.store(false, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(400));
+}
+
+fn spawn_engine_server(bin: &PathBuf) -> Result<(), String> {
+    if engine_server_running() {
+        SERVER_SPAWNED.store(true, Ordering::SeqCst);
+        return Ok(());
+    }
+    let mut cmd = Command::new(bin);
+    cmd.arg("--server");
+    configure_engine_cmd(&mut cmd, true);
+    cmd.spawn()
+        .map_err(|e| format!("Deekx motor --server başlatılamadı ({}): {e}", bin.display()))?;
+    SERVER_SPAWNED.store(true, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(500));
+    hide_engine_ui_windows_best_effort();
+    Ok(())
+}
+
+/// Kalıcı (unattended) parola — prefs dosyasına yaz (CLI --password kurulum ister).
 #[tauri::command]
 fn rustdesk_set_password(app: tauri::AppHandle, password: String) -> Result<(), String> {
-    let bin = resolve_rustdesk_bin(&app)?;
-    let mut cmd = Command::new(&bin);
-    cmd.arg("--password").arg(&password);
-    configure_engine_cmd(&mut cmd, true);
-    let status = cmd
-        .status()
-        .map_err(|e| format!("--password çalıştırılamadı: {e}"))?;
-    if !status.success() {
-        return Err(
-            "Parola ayarlanamadı — taşınabilir motorda yönetici kurulumu gerekebilir.".into(),
-        );
+    let changed = write_engine_permanent_password(&password)?;
+    if let Some(path) = engine_prefs2_path() {
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            let mut next = text;
+            // Parola varsa tık onayı zorunlu değil; parola yoksa CM onaylayabilir.
+            next = upsert_toml_option(&next, "approve-mode", "password-click");
+            next = upsert_toml_option(&next, "verification-method", "use-both-passwords");
+            let _ = std::fs::write(&path, next);
+        }
+    }
+    if changed {
+        let bin = resolve_rustdesk_bin(&app)?;
+        stop_engine_server();
+        spawn_engine_server(&bin)?;
     }
     Ok(())
 }
@@ -389,12 +593,12 @@ fn upsert_toml_option(src: &str, key: &str, val: &str) -> String {
 
 /// Self-host ID/relay/key — prefs dosyasına yaz (rs-ny public sunucusunu ez).
 fn write_engine_server_prefs(host: &str, key: &str, relay: &str) -> Result<(), String> {
-    let host = host.trim();
+    let host = sanitize_id_server_host(host);
     let key = key.trim();
     let relay = if relay.trim().is_empty() {
-        host
+        host.clone()
     } else {
-        relay.trim()
+        sanitize_id_server_host(relay)
     };
     if host.is_empty() || key.is_empty() {
         return Err("Sunucu host/key boş".into());
@@ -418,9 +622,12 @@ fn write_engine_server_prefs(host: &str, key: &str, relay: &str) -> Result<(), S
         text = format!("rendezvous_server = '{rendezvous}'\nnat_type = 1\nserial = 0\n\n{text}");
     }
 
-    text = upsert_toml_option(&text, "custom-rendezvous-server", host);
-    text = upsert_toml_option(&text, "relay-server", relay);
+    text = upsert_toml_option(&text, "custom-rendezvous-server", &host);
+    text = upsert_toml_option(&text, "relay-server", &relay);
     text = upsert_toml_option(&text, "key", key);
+    // Parola doğruysa ekstra tık yok; parola yoksa karşı taraf onaylayabilir.
+    text = upsert_toml_option(&text, "approve-mode", "password-click");
+    text = upsert_toml_option(&text, "verification-method", "use-both-passwords");
 
     std::fs::write(&path, text).map_err(|e| format!("prefs yazılamadı: {e}"))?;
     Ok(())
@@ -436,7 +643,7 @@ fn rustdesk_apply_config(
     key: Option<String>,
     relay: Option<String>,
 ) -> Result<(), String> {
-    let host = host.unwrap_or_else(|| "id.exfinpdks.com".into());
+    let host = sanitize_id_server_host(&host.unwrap_or_else(|| "id.exfinpdks.com".into()));
     let key = key.unwrap_or_else(|| {
         "HROZ0LJA3iFUR7BfH3Yo5fDZWbJ0sUR4hjjVZT2GPW4=".into()
     });
@@ -470,7 +677,7 @@ fn launch_rustdesk(
     let bin = resolve_rustdesk_bin(&app)?;
 
     if apply_config.unwrap_or(true) {
-        let host = host.unwrap_or_else(|| "id.exfinpdks.com".into());
+        let host = sanitize_id_server_host(&host.unwrap_or_else(|| "id.exfinpdks.com".into()));
         let key = key.unwrap_or_else(|| {
             "HROZ0LJA3iFUR7BfH3Yo5fDZWbJ0sUR4hjjVZT2GPW4=".into()
         });
@@ -483,25 +690,21 @@ fn launch_rustdesk(
         return Err("Motor boş/geçersiz argümanla başlatılmaz (RustDesk ana pencere engellendi)".into());
     }
 
-    let headless = args_are_headless_server(&args);
+    if args_are_headless_server(&args) {
+        return spawn_engine_server(&bin);
+    }
 
     let mut cmd = Command::new(&bin);
     cmd.args(&args);
-    // --server: penceresiz. --connect vb.: oturum penceresi gerekli.
-    configure_engine_cmd(&mut cmd, headless);
+    // --connect vb.: oturum penceresi gerekli.
+    configure_engine_cmd(&mut cmd, false);
     cmd.spawn()
         .map_err(|e| format!("Deekx motor başlatılamadı ({}): {e}", bin.display()))?;
-
-    if headless {
-        SERVER_SPAWNED.store(true, Ordering::SeqCst);
-        // Portable ilk extract / Flutter flaş — ID ve hide için kısa bekle
-        std::thread::sleep(Duration::from_millis(500));
-        hide_engine_ui_windows_best_effort();
-    }
     Ok(())
 }
 
 /// Deekx host açıkken motorun RustDesk ana penceresini gizle (best-effort).
+/// Gelen bağlantı onay penceresini gizleme — yalnızca --server açılış flaşı.
 /// Dikkat: başlık tam "Deekx" olan Tauri host penceresine dokunma.
 fn hide_engine_ui_windows_best_effort() {
     #[cfg(windows)]
@@ -523,7 +726,7 @@ public class DeekxHideEngine {
       var sb = new StringBuilder(256);
       GetWindowText(h, sb, 256);
       var t = sb.ToString();
-      // Yalnızca motor UI — Deekx host (başlık "Deekx") gizlenmez
+      // Yalnızca motor ana ekranı — CM/onay ve Deekx host gizlenmez
       if (t == "RustDesk" || t.StartsWith("RustDesk ") || t == "Deekx Engine" || t.StartsWith("Deekx Engine"))
         ShowWindow(h, 0);
       return true;

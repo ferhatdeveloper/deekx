@@ -46,8 +46,33 @@ function lsSet(key: string, value: string) {
   }
 }
 
+/** WebView origin / URL ID sunucusu değildir — hbbs host olmalı. */
+export function sanitizeIdServerHost(raw: string | null | undefined): string {
+  let host = (raw || '').trim();
+  host = host.replace(/^https?:\/\//i, '');
+  host = host.split('/')[0] || '';
+  host = host.replace(/:\d+$/, '');
+  const lower = host.toLowerCase();
+  if (
+    !host ||
+    lower.includes('tauri.localhost') ||
+    lower === 'localhost' ||
+    lower.startsWith('127.') ||
+    lower === '::1' ||
+    host.includes(' ')
+  ) {
+    return RUSTDESK_ID_SERVER_DEFAULT;
+  }
+  return host;
+}
+
 export function getRustDeskIdServer(): string {
-  return (lsGet(LS_HOST) || RUSTDESK_ID_SERVER_DEFAULT).trim() || RUSTDESK_ID_SERVER_DEFAULT;
+  const stored = lsGet(LS_HOST);
+  const host = sanitizeIdServerHost(stored || RUSTDESK_ID_SERVER_DEFAULT);
+  if (stored && sanitizeIdServerHost(stored) !== stored.trim()) {
+    lsSet(LS_HOST, host !== RUSTDESK_ID_SERVER_DEFAULT ? host : '');
+  }
+  return host;
 }
 
 export function getRustDeskPubKey(): string {
@@ -55,8 +80,19 @@ export function getRustDeskPubKey(): string {
 }
 
 export function getRustDeskRelayServer(): string {
-  const r = (lsGet(LS_RELAY) || RUSTDESK_RELAY_SERVER_DEFAULT).trim();
-  return r || getRustDeskIdServer();
+  const raw = (lsGet(LS_RELAY) || RUSTDESK_RELAY_SERVER_DEFAULT).trim();
+  if (!raw) return getRustDeskIdServer();
+  const cleaned = raw.replace(/^https?:\/\//i, '').split('/')[0]?.replace(/:\d+$/, '') || '';
+  const lower = cleaned.toLowerCase();
+  if (
+    !cleaned ||
+    lower.includes('tauri.localhost') ||
+    lower === 'localhost' ||
+    lower.startsWith('127.')
+  ) {
+    return RUSTDESK_RELAY_SERVER_DEFAULT || getRustDeskIdServer();
+  }
+  return cleaned;
 }
 
 export function getRustDeskApiServer(): string {
@@ -88,7 +124,7 @@ export function setRustDeskServerOverride( partial: {
   api?: string;
 }): RustDeskServerOverride {
   if (partial.host !== undefined) {
-    const h = partial.host.trim();
+    const h = sanitizeIdServerHost(partial.host);
     lsSet(LS_HOST, h && h !== RUSTDESK_ID_SERVER_DEFAULT ? h : '');
   }
   if (partial.key !== undefined) {
@@ -120,7 +156,7 @@ export function hasRustDeskServerOverride(): boolean {
 }
 
 export const APP_NAME = 'Deekx';
-export const APP_VERSION = '0.1.4';
+export const APP_VERSION = '0.1.5';
 export const ONLINE_LIMIT = 1000;
 
 export const RUSTDESK_ANDROID_STORE =
