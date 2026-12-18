@@ -69,6 +69,62 @@ jobs:
           if (-not (Test-Path $out)) { throw "GUI parent sonuç dosyası yok" }
           Get-Content $out | ForEach-Object { Write-Host $_ }
 
+      - name: Install 0.1.8 and see if host starts engine
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"
+          $setup = Join-Path $env:RUNNER_TEMP "Deekx_0.1.8_x64-setup.exe"
+          Invoke-WebRequest -Uri "https://github.com/ferhatdeveloper/deekx/releases/download/v0.1.8/Deekx_0.1.8_x64-setup.exe" -OutFile $setup
+          Write-Host "setup_size=$((Get-Item $setup).Length)"
+          Start-Process -FilePath $setup -ArgumentList "/S" -Wait
+          $cands = @(
+            (Join-Path $env:LOCALAPPDATA "Deekx"),
+            (Join-Path $env:ProgramFiles "Deekx"),
+            (Join-Path ${env:ProgramFiles(x86)} "Deekx")
+          )
+          $inst = $cands | Where-Object { Test-Path (Join-Path $_ "deekx.exe") } | Select-Object -First 1
+          Write-Host "install_dir=$inst"
+          if (-not $inst) {
+            Write-Host "INSTALL DIR NOT FOUND"
+            Get-ChildItem $env:LOCALAPPDATA, $env:ProgramFiles -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }
+            throw "Deekx kurulumu bulunamadı"
+          }
+          Get-ChildItem $inst | Format-Table Name, Length
+          $eng = Join-Path $inst "resources\rustdesk\deekx-engine.exe"
+          Write-Host "installed_engine=$(Test-Path $eng) path=$eng"
+          if (Test-Path $eng) {
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = $eng
+            $psi.Arguments = "--get-id"
+            $psi.WorkingDirectory = $inst
+            $psi.RedirectStandardOutput = $true
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $p = [Diagnostics.Process]::Start($psi)
+            [void]$p.WaitForExit(15000)
+            Write-Host ("installed_engine_get_id=[{0}] exit={1} cwd=install" -f $p.StandardOutput.ReadToEnd().Trim(), $p.ExitCode)
+          }
+          Write-Host "---- launch Deekx.exe ----"
+          $app = Start-Process -FilePath (Join-Path $inst "deekx.exe") -PassThru
+          Start-Sleep -Seconds 18
+          Write-Host ("deekx_pid={0} exited={1}" -f $app.Id, $app.HasExited)
+          Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'deekx|RustDesk|rustdesk' } | ForEach-Object {
+            Write-Host ("proc pid={0} name={1} cmd={2}" -f $_.ProcessId, $_.Name, $_.CommandLine)
+          }
+          Write-Host "---- prefs after Deekx launch ----"
+          $cfg = Join-Path $env:APPDATA "RustDesk\config"
+          if (Test-Path $cfg) {
+            Get-ChildItem $cfg | ForEach-Object { Write-Host ("  {0}" -f $_.Name) }
+            foreach ($n in @("RustDesk.toml","RustDesk2.toml")) {
+              $f = Join-Path $cfg $n
+              if (Test-Path $f) {
+                Write-Host "FILE $f"
+                Get-Content $f | ForEach-Object { Write-Host "  $_" }
+              }
+            }
+          } else { Write-Host "no RustDesk config" }
+          Get-Process | Where-Object { $_.Name -match 'deekx|RustDesk|rustdesk' } | Stop-Process -Force -ErrorAction SilentlyContinue
+
       - name: Mimic Deekx prefs write then --get-id
         shell: pwsh
         run: |
