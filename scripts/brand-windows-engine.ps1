@@ -58,6 +58,22 @@ Get-ChildItem -Path $EngineDir -Filter "*.exe" | ForEach-Object {
   Brand-Exe $_.FullName
 }
 
+# Flutter çalışma anında görev çubuğu/pencere ikonunu assets/icon.svg'den alır.
+$svgSrc = Join-Path $PSScriptRoot "..\src-tauri\resources\deekx-mark.svg"
+$svgDests = @(
+  (Join-Path $EngineDir "data\flutter_assets\assets\icon.svg"),
+  (Join-Path $EngineDir "flutter_assets\assets\icon.svg")
+)
+if (Test-Path $svgSrc) {
+  foreach ($svgDest in $svgDests) {
+    $parent = Split-Path $svgDest -Parent
+    if (Test-Path $parent) {
+      Copy-Item -Force $svgSrc $svgDest
+      Write-Host "Replaced Flutter icon: $svgDest"
+    }
+  }
+}
+
 # Kanıt: FileDescription Deekx olmalı
 $engine = Join-Path $EngineDir "deekx-engine.exe"
 if (-not (Test-Path $engine)) { throw "deekx-engine.exe yok" }

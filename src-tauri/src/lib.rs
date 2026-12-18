@@ -45,6 +45,9 @@ pub fn run() {
         ])
         .setup(|app| {
             brand_macos_engine_best_effort(app.handle());
+            brand_windows_engine_best_effort(app.handle());
+            // Eski süreç Dock/görev çubuğunda RustDesk ikonu tutar; markadan sonra yeniden başlar.
+            restart_engine_server_after_brand();
             engine_cm::start_watcher();
             start_engine_window_guard();
             Ok(())
@@ -526,6 +529,8 @@ fn engine_server_running() -> bool {
 fn stop_engine_server() {
     #[cfg(target_os = "macos")]
     {
+        // KeepAlive ajanı pkill sonrası hemen RustDesk adıyla geri açıyordu.
+        bootout_macos_engine_launch_agent();
         for pat in ["RustDesk --server", "deekx-engine --server", "Deekx --server"] {
             let _ = Command::new("pkill").args(["-f", pat]).status();
         }
@@ -572,6 +577,17 @@ fn spawn_engine_server(bin: &PathBuf) -> Result<(), String> {
     if engine_server_running() {
         SERVER_SPAWNED.store(true, Ordering::SeqCst);
         return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if bootstrap_macos_engine_launch_agent() {
+            SERVER_SPAWNED.store(true, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(500));
+            hide_engine_ui_windows_best_effort();
+            if engine_server_running() {
+                return Ok(());
+            }
+        }
     }
     let mut cmd = Command::new(bin);
     cmd.arg("--server");
@@ -896,6 +912,8 @@ fn launch_rustdesk(
     key: Option<String>,
     relay: Option<String>,
 ) -> Result<(), String> {
+    brand_macos_engine_best_effort(&app);
+    brand_windows_engine_best_effort(&app);
     let bin = resolve_rustdesk_bin(&app)?;
 
     if apply_config.unwrap_or(true) {
@@ -1052,6 +1070,8 @@ fn ensure_macos_session_app(app: &tauri::AppHandle) -> Option<PathBuf> {
             let _ = std::fs::copy(icns, dest);
         }
     }
+    write_deekx_flutter_icon(&dst);
+    refresh_macos_launch_services(&dst);
     let bin = dst.join("Contents/MacOS/deekx-engine");
     if bin.is_file() {
         Some(bin)
@@ -1321,9 +1341,9 @@ fn brand_macos_engine_best_effort(app: &tauri::AppHandle) {
                 .args(["-replace", "CFBundleDisplayName", "-string", "Deekx"])
                 .arg(&plist)
                 .status();
-            // Süreç adı DeekxEngine kalsın — host uygulama "Deekx" ile karışmasın.
+            // Dock/tooltip kullanıcıya Deekx gösterir. CM izleyici PID ile eşleşir.
             let _ = Command::new("plutil")
-                .args(["-replace", "CFBundleName", "-string", "DeekxEngine"])
+                .args(["-replace", "CFBundleName", "-string", "Deekx"])
                 .arg(&plist)
                 .status();
             if deekx_bin.is_file() {
@@ -1344,6 +1364,9 @@ fn brand_macos_engine_best_effort(app: &tauri::AppHandle) {
                 let _ = std::fs::copy(icns, dest);
             }
         }
+        write_deekx_flutter_icon(&app_dir);
+        refresh_macos_launch_services(&app_dir);
+        rewrite_macos_engine_launch_agent();
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -1365,6 +1388,157 @@ fn deekx_icns_path(app: &tauri::AppHandle) -> Option<PathBuf> {
     }
     cands.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("icons/icon.icns"));
     cands.into_iter().find(|p| p.is_file())
+}
+
+const DEEKX_MARK_SVG: &str = include_str!("../resources/deekx-mark.svg");
+
+fn write_deekx_flutter_icon(root: &std::path::Path) {
+    let cands = [
+        root.join("Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/assets/icon.svg"),
+        root.join("Contents/Frameworks/App.framework/Resources/flutter_assets/assets/icon.svg"),
+        root.join("data/flutter_assets/assets/icon.svg"),
+        root.join("flutter_assets/assets/icon.svg"),
+        root.join("resources/flutter_assets/assets/icon.svg"),
+    ];
+    for dest in cands {
+        if dest.parent().map(|p| p.is_dir()).unwrap_or(false) {
+            let _ = std::fs::write(dest, DEEKX_MARK_SVG);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn refresh_macos_launch_services(app_dir: &std::path::Path) {
+    let _ = Command::new("/usr/bin/touch").arg(app_dir).status();
+    let lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
+    let _ = Command::new(lsregister).args(["-f"]).arg(app_dir).status();
+}
+
+#[cfg(target_os = "macos")]
+fn macos_engine_launch_agent_plist() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    let plist = home.join("Library/LaunchAgents/com.deekx.engine.server.plist");
+    plist.is_file().then_some(plist)
+}
+
+#[cfg(target_os = "macos")]
+fn macos_gui_uid() -> Option<String> {
+    let out = Command::new("id").arg("-u").output().ok()?;
+    let uid = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if uid.is_empty() {
+        None
+    } else {
+        Some(uid)
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn rewrite_macos_engine_launch_agent() {
+    let Some(plist) = macos_engine_launch_agent_plist() else {
+        return;
+    };
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+        return;
+    };
+    let bin = home.join(
+        "Library/Application Support/com.deekx.desktop/engine/DeekxEngine.app/Contents/MacOS/deekx-engine",
+    );
+    if !bin.is_file() {
+        return;
+    }
+    let bin_xml = bin
+        .display()
+        .to_string()
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    let body = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.deekx.engine.server</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>{bin_xml}</string>
+    <string>--server</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/tmp/deekx-engine-server.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/deekx-engine-server.err.log</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>RUSTDESK_HEADLESS</key>
+    <string>1</string>
+  </dict>
+</dict>
+</plist>
+"#
+    );
+    let _ = std::fs::write(plist, body);
+}
+
+#[cfg(target_os = "macos")]
+fn bootout_macos_engine_launch_agent() {
+    let Some(uid) = macos_gui_uid() else {
+        return;
+    };
+    if macos_engine_launch_agent_plist().is_none() {
+        return;
+    }
+    let _ = Command::new("launchctl")
+        .args(["bootout", &format!("gui/{uid}/com.deekx.engine.server")])
+        .status();
+}
+
+#[cfg(target_os = "macos")]
+fn bootstrap_macos_engine_launch_agent() -> bool {
+    rewrite_macos_engine_launch_agent();
+    let Some(plist) = macos_engine_launch_agent_plist() else {
+        return false;
+    };
+    let Some(uid) = macos_gui_uid() else {
+        return false;
+    };
+    let domain = format!("gui/{uid}");
+    let _ = Command::new("launchctl")
+        .args(["bootstrap", &domain, &plist.to_string_lossy()])
+        .status();
+    let _ = Command::new("launchctl")
+        .args(["kickstart", "-k", &format!("{domain}/com.deekx.engine.server")])
+        .status();
+    true
+}
+
+fn brand_windows_engine_best_effort(app: &tauri::AppHandle) {
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(bin) = resolve_rustdesk_bin(app) {
+            if let Some(dir) = bin.parent() {
+                write_deekx_flutter_icon(dir);
+            }
+        }
+        if let Ok(res) = app.path().resource_dir() {
+            write_deekx_flutter_icon(&res.join("rustdesk"));
+            write_deekx_flutter_icon(&res.join("resources").join("rustdesk"));
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = app;
+    }
+}
+
+fn restart_engine_server_after_brand() {
+    if engine_server_running() {
+        stop_engine_server();
+    }
 }
 
 #[cfg(target_os = "macos")]
