@@ -512,26 +512,50 @@ $obj = [ordered]@{
 "#;
 
 #[cfg(target_os = "macos")]
-fn macos_cm_pids_exist() -> bool {
+fn macos_cm_pids() -> Vec<u32> {
     let out = Command::new("pgrep")
         .args(["-lf", "--", "--cm"])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .output();
-    match out {
-        Ok(o) => {
-            let t = String::from_utf8_lossy(&o.stdout);
-            t.lines().any(|l| {
-                let ll = l.to_ascii_lowercase();
-                ll.contains("--cm")
-                    && (ll.contains("rustdesk")
-                        || ll.contains("deekx")
-                        || ll.contains("deekxengine")
-                        || ll.contains("deekx-engine"))
-            })
+    let Ok(o) = out else {
+        return Vec::new();
+    };
+    let t = String::from_utf8_lossy(&o.stdout);
+    let mut pids = Vec::new();
+    for line in t.lines() {
+        let ll = line.to_ascii_lowercase();
+        let engine = ll.contains("rustdesk")
+            || ll.contains("deekx")
+            || ll.contains("deekxengine")
+            || ll.contains("deekx-engine")
+            || ll.contains("deekxsession");
+        if !(ll.contains("--cm") && engine) {
+            continue;
         }
-        Err(_) => false,
+        // --connect oturumu CM değildir; sağ tık / uzak masaüstü penceresine dokunma.
+        if ll.contains("--connect") {
+            continue;
+        }
+        if let Some(pid) = line.split_whitespace().next().and_then(|s| s.parse::<u32>().ok()) {
+            pids.push(pid);
+        }
     }
+    pids
+}
+
+#[cfg(target_os = "macos")]
+fn macos_cm_pids_exist() -> bool {
+    !macos_cm_pids().is_empty()
+}
+
+#[cfg(target_os = "macos")]
+fn macos_cm_pid_list() -> String {
+    macos_cm_pids()
+        .iter()
+        .map(|p| p.to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 #[cfg(target_os = "macos")]
@@ -550,41 +574,44 @@ fn macos_cm_snapshot() -> Result<EngineCmStatus, String> {
     if !macos_cm_pids_exist() {
         return Ok(EngineCmStatus::default());
     }
-    let script = r#"
+    let pid_list = macos_cm_pid_list();
+    if pid_list.is_empty() {
+        return Ok(EngineCmStatus::default());
+    }
+    let script = format!(
+        r#"
 tell application "System Events"
   set blob to ""
   set winTitle to ""
-  repeat with p in (every process whose name is "RustDesk" or name is "DeekxEngine" or name is "deekx-engine" or name is "Deekx Engine")
+  repeat with pid in {{{pid_list}}}
     try
-      set pname to name of p
-      if pname is "RustDesk" or pname is "DeekxEngine" or pname is "deekx-engine" or pname is "Deekx Engine" then
-        repeat with w in windows of p
+      tell (first process whose unix id is pid)
+        repeat with w in windows
           try
             set wt to name of w
-            if wt is not "Deekx" then
-              if winTitle is "" then set winTitle to wt
-              set blob to blob & wt & linefeed
-              try
-                set blob to blob & (value of static texts of w as string) & linefeed
-              end try
-              try
-                repeat with b in (buttons of w)
-                  set blob to blob & (name of b) & linefeed
-                end repeat
-              end try
-              try
-                set position of w to {-2400, -2400}
-              end try
-            end if
+            if winTitle is "" then set winTitle to wt
+            set blob to blob & wt & linefeed
+            try
+              set blob to blob & (value of static texts of w as string) & linefeed
+            end try
+            try
+              repeat with b in (buttons of w)
+                set blob to blob & (name of b) & linefeed
+              end repeat
+            end try
+            try
+              set position of w to {{-2400, -2400}}
+            end try
           end try
         end repeat
-      end if
+      end tell
     end try
   end repeat
   return winTitle & "||" & blob
 end tell
-"#;
-    let raw = macos_osascript(script).unwrap_or_default();
+"#
+    );
+    let raw = macos_osascript(&script).unwrap_or_default();
     let (title, blob) = raw.split_once("||").unwrap_or((raw.as_str(), ""));
     let all = format!("{title}\n{blob}");
     if title.is_empty() && blob.trim().is_empty() {
@@ -615,23 +642,28 @@ fn macos_cm_hide() -> Result<(), String> {
     if !macos_cm_pids_exist() {
         return Ok(());
     }
-    let script = r#"
+    let pid_list = macos_cm_pid_list();
+    if pid_list.is_empty() {
+        return Ok(());
+    }
+    let script = format!(
+        r#"
 tell application "System Events"
-  repeat with p in (every process whose name is "RustDesk" or name is "DeekxEngine" or name is "deekx-engine" or name is "Deekx Engine")
+  repeat with pid in {{{pid_list}}}
     try
-      repeat with w in windows of p
-        try
-          set wt to name of w
-          if wt is not "Deekx" then
-            set position of w to {-2400, -2400}
-          end if
-        end try
-      end repeat
+      tell (first process whose unix id is pid)
+        repeat with w in windows
+          try
+            set position of w to {{-2400, -2400}}
+          end try
+        end repeat
+      end tell
     end try
   end repeat
 end tell
-"#;
-    let _ = macos_osascript(script);
+"#
+    );
+    let _ = macos_osascript(&script);
     Ok(())
 }
 
@@ -642,37 +674,43 @@ fn macos_cm_click(labels: &[&str]) -> Result<(), String> {
         .map(|s| format!("\"{}\"", s.replace('"', "")))
         .collect::<Vec<_>>()
         .join(", ");
+    let pid_list = macos_cm_pid_list();
+    if pid_list.is_empty() {
+        return Err("Deekx onay penceresi yok".into());
+    }
     let script = format!(
         r#"
 tell application "System Events"
   set labels to {{{list}}}
-  repeat with p in (every process whose name is "RustDesk" or name is "DeekxEngine" or name is "deekx-engine" or name is "Deekx Engine")
+  repeat with pid in {{{pid_list}}}
     try
-      repeat with w in windows of p
-        try
-          set position of w to {{80, 80}}
-          repeat with lab in labels
-            try
-              click (first button of w whose name is lab)
-              set position of w to {{-2400, -2400}}
-              return "ok"
-            end try
-          end repeat
+      tell (first process whose unix id is pid)
+        repeat with w in windows
           try
-            repeat with b in (buttons of w)
-              set bn to name of b
-              repeat with lab in labels
-                if bn is lab then
-                  click b
-                  set position of w to {{-2400, -2400}}
-                  return "ok"
-                end if
-              end repeat
+            set position of w to {{80, 80}}
+            repeat with lab in labels
+              try
+                click (first button of w whose name is lab)
+                set position of w to {{-2400, -2400}}
+                return "ok"
+              end try
             end repeat
+            try
+              repeat with b in (buttons of w)
+                set bn to name of b
+                repeat with lab in labels
+                  if bn is lab then
+                    click b
+                    set position of w to {{-2400, -2400}}
+                    return "ok"
+                  end if
+                end repeat
+              end repeat
+            end try
+            set position of w to {{-2400, -2400}}
           end try
-          set position of w to {{-2400, -2400}}
-        end try
-      end repeat
+        end repeat
+      end tell
     end try
   end repeat
   return "miss"
@@ -700,25 +738,31 @@ fn macos_cm_toggle(name: &str) -> Result<(), String> {
         "privacy_mode" => "privacy",
         other => other,
     };
+    let pid_list = macos_cm_pid_list();
+    if pid_list.is_empty() {
+        return Ok(());
+    }
     let script = format!(
         r#"
 tell application "System Events"
-  repeat with p in (every process whose name is "RustDesk" or name is "DeekxEngine" or name is "deekx-engine" or name is "Deekx Engine")
+  repeat with pid in {{{pid_list}}}
     try
-      repeat with w in windows of p
-        try
-          set position of w to {{80, 80}}
-          repeat with b in (buttons of w)
-            set bn to name of b
-            if bn contains "{needle}" then
-              click b
-              set position of w to {{-2400, -2400}}
-              return "ok"
-            end if
-          end repeat
-          set position of w to {{-2400, -2400}}
-        end try
-      end repeat
+      tell (first process whose unix id is pid)
+        repeat with w in windows
+          try
+            set position of w to {{80, 80}}
+            repeat with b in (buttons of w)
+              set bn to name of b
+              if bn contains "{needle}" then
+                click b
+                set position of w to {{-2400, -2400}}
+                return "ok"
+              end if
+            end repeat
+            set position of w to {{-2400, -2400}}
+          end try
+        end repeat
+      end tell
     end try
   end repeat
   return "miss"

@@ -318,6 +318,11 @@ export async function openRustDeskConnection(
         key: getRustDeskPubKey(),
         relay: getRustDeskRelayServer(),
       });
+      try {
+        await invoke('focus_engine_session');
+      } catch {
+        /* oturum penceresi birkaç yüz ms sonra doğar; raise döngüsü arkada sürer */
+      }
       return { ok: true, via: 'sidecar' };
     } catch (e) {
       return {

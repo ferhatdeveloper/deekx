@@ -26,7 +26,6 @@ import {
 } from './data/requests';
 import { APP_NAME, APP_VERSION } from './lib/config';
 import { openRustDeskConnection, type SessionMode } from './lib/rustdesk';
-import { openSessionWindow } from './lib/openSessionWindow';
 import {
   getAutoRecordPref,
   startSessionRecording,
@@ -389,15 +388,18 @@ export default function App() {
       return;
     }
 
-    // Önce ayrı oturum penceresi (Mac/Windows native)
-    const win = await openSessionWindow({ peerId: id, mode, password });
-    if (!win.ok && win.via === 'window') {
-      setToast(win.error || 'Oturum penceresi açılamadı');
+    // Tam özellikli uzak masaüstü = motorun native oturum penceresi
+    // (sağ tık, klavye/fare, pano, dosya, ses, tam ekran, çoklu monitör).
+    // Deekx yer tutucu penceresi fareyi yutuyordu.
+    const launched = await openRustDeskConnection(
+      id,
+      password.trim() || undefined,
+      mode
+    );
+    if (!launched.ok) {
+      setToast(launched.error || 'Uzak masaüstü açılamadı');
       return;
     }
-
-    // Opsiyonel motor (yoksa sorun değil)
-    void openRustDeskConnection(id, password.trim() || undefined, mode);
 
     const guest = !isCrmLoggedIn();
     if (guest) {

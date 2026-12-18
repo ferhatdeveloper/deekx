@@ -26,6 +26,7 @@ pub fn run() {
         .manage(lan_discovery::managed_state())
         .invoke_handler(tauri::generate_handler![
             launch_rustdesk,
+            focus_engine_session,
             rustdesk_apply_config,
             rustdesk_engine_status,
             rustdesk_get_id,
@@ -775,6 +776,23 @@ fn args_are_headless_server(args: &[String]) -> bool {
     args.first().map(|a| a == "--server").unwrap_or(false)
 }
 
+fn args_are_session(args: &[String]) -> bool {
+    args.first()
+        .map(|a| {
+            matches!(
+                a.as_str(),
+                "--connect"
+                    | "--play"
+                    | "--file-transfer"
+                    | "--view-camera"
+                    | "--port-forward"
+                    | "--terminal"
+                    | "--rdp"
+            )
+        })
+        .unwrap_or(false)
+}
+
 fn args_open_home_ui(args: &[String]) -> bool {
     args.is_empty()
         || args.iter().any(|a| a.is_empty())
@@ -813,6 +831,12 @@ fn launch_rustdesk(
         return spawn_engine_server(&bin);
     }
 
+    let bin = if args_are_session(&args) {
+        prepare_session_engine_launch(&app).unwrap_or(bin)
+    } else {
+        bin
+    };
+
     let mut cmd = Command::new(&bin);
     cmd.args(&args);
     // --connect vb.: oturum penceresi gerekli.
@@ -820,6 +844,15 @@ fn launch_rustdesk(
     cmd.spawn()
         .map_err(|e| format!("Deekx motor başlatılamadı ({}): {e}", bin.display()))?;
     hide_engine_ui_windows_best_effort();
+    if args_are_session(&args) {
+        schedule_raise_engine_session();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn focus_engine_session() -> Result<(), String> {
+    raise_engine_session_windows();
     Ok(())
 }
 
@@ -831,6 +864,228 @@ fn start_engine_window_guard() {
             std::thread::sleep(Duration::from_millis(1800));
         })
         .ok();
+}
+
+/// Mac: --server ajan kalsın; --connect ayrı GUI oturumu olsun (sağ tık / menü / tam ekran).
+fn prepare_session_engine_launch(app: &tauri::AppHandle) -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        brand_macos_engine_best_effort(app);
+        ensure_macos_session_app(app)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        None
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn ensure_macos_session_app(app: &tauri::AppHandle) -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    let engine_root = home.join("Library/Application Support/com.deekx.desktop/engine");
+    let src = engine_root.join("DeekxEngine.app");
+    let dst = engine_root.join("DeekxSession.app");
+    if !src.is_dir() {
+        return None;
+    }
+    let src_bin = src.join("Contents/MacOS/deekx-engine");
+    let dst_bin = dst.join("Contents/MacOS/deekx-engine");
+    let needs_copy = !dst_bin.is_file()
+        || std::fs::metadata(&src_bin)
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .zip(std::fs::metadata(&dst_bin).ok().and_then(|m| m.modified().ok()))
+            .map(|(a, b)| a > b)
+            .unwrap_or(true);
+    if needs_copy {
+        let _ = std::fs::remove_dir_all(&dst);
+        let _ = Command::new("ditto").arg(&src).arg(&dst).status();
+    }
+    let plist = dst.join("Contents/Info.plist");
+    if plist.is_file() {
+        let _ = Command::new("plutil")
+            .args(["-replace", "CFBundleDisplayName", "-string", "Deekx"])
+            .arg(&plist)
+            .status();
+        let _ = Command::new("plutil")
+            .args(["-replace", "CFBundleName", "-string", "Deekx"])
+            .arg(&plist)
+            .status();
+        let _ = Command::new("plutil")
+            .args(["-replace", "CFBundleIdentifier", "-string", "com.deekx.session"])
+            .arg(&plist)
+            .status();
+        // Normal GUI uygulaması: sağ tık, menü çubuğu, tam ekran.
+        let _ = Command::new("plutil")
+            .args(["-replace", "LSUIElement", "-bool", "NO"])
+            .arg(&plist)
+            .status();
+        if dst.join("Contents/MacOS/deekx-engine").is_file() {
+            let _ = Command::new("plutil")
+                .args(["-replace", "CFBundleExecutable", "-string", "deekx-engine"])
+                .arg(&plist)
+                .status();
+        }
+    }
+    if let Some(icns) = deekx_icns_path(app) {
+        let dest = dst.join("Contents/Resources/AppIcon.icns");
+        if dest.parent().map(|p| p.is_dir()).unwrap_or(false) {
+            let _ = std::fs::copy(icns, dest);
+        }
+    }
+    let bin = dst.join("Contents/MacOS/deekx-engine");
+    if bin.is_file() {
+        Some(bin)
+    } else {
+        let fallback = dst.join("Contents/MacOS/RustDesk");
+        fallback.is_file().then_some(fallback)
+    }
+}
+
+fn schedule_raise_engine_session() {
+    std::thread::Builder::new()
+        .name("deekx-raise-session".into())
+        .spawn(|| {
+            for _ in 0..20 {
+                raise_engine_session_windows();
+                std::thread::sleep(Duration::from_millis(400));
+            }
+        })
+        .ok();
+}
+
+fn raise_engine_session_windows() {
+    #[cfg(windows)]
+    {
+        let script = r#"
+$code = @'
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public class DeekxRaiseSession {
+  public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
+  [DllImport("user32.dll")] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern bool SetWindowText(IntPtr h, string t);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  public static uint[] Pids = new uint[0];
+  static bool Has(uint pid) {
+    if (Pids == null) return false;
+    for (int i = 0; i < Pids.Length; i++) if (Pids[i] == pid) return true;
+    return false;
+  }
+  public static void Run() {
+    EnumWindows((h, l) => {
+      uint pid;
+      GetWindowThreadProcessId(h, out pid);
+      if (!Has(pid)) return true;
+      var sb = new StringBuilder(512);
+      GetWindowText(h, sb, 512);
+      var t = sb.ToString();
+      ShowWindow(h, 9);
+      if (!string.IsNullOrEmpty(t) && t.IndexOf("RustDesk") >= 0) {
+        SetWindowText(h, t.Replace("RustDesk", "Deekx"));
+      } else if (string.IsNullOrEmpty(t) || t == "Deekx Engine") {
+        SetWindowText(h, "Deekx");
+      }
+      SetForegroundWindow(h);
+      return true;
+    }, IntPtr.Zero);
+  }
+}
+'@
+try { Add-Type -TypeDefinition $code -ErrorAction SilentlyContinue } catch {}
+$pids = @()
+Get-CimInstance Win32_Process | ForEach-Object {
+  $cl = [string]$_.CommandLine
+  if ($cl -match '--connect|--play|--file-transfer|--view-camera|--port-forward|--terminal|--rdp') {
+    $pids += [uint32]$_.ProcessId
+  }
+}
+try {
+  [DeekxRaiseSession]::Pids = [uint32[]]$pids
+  [DeekxRaiseSession]::Run()
+} catch {}
+"#;
+        let mut cmd = Command::new("powershell");
+        cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            script,
+        ]);
+        configure_engine_cmd(&mut cmd, true);
+        let _ = cmd.status();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let out = Command::new("pgrep")
+            .args(["-lf", "DeekxSession.app|DeekxEngine.app|deekx-engine|RustDesk"])
+            .output();
+        let Ok(out) = out else { return };
+        let text = String::from_utf8_lossy(&out.stdout);
+        let mut pids: Vec<u32> = Vec::new();
+        for line in text.lines() {
+            let session = line.contains("--connect")
+                || line.contains("--file-transfer")
+                || line.contains("--view-camera")
+                || line.contains("--port-forward")
+                || line.contains("--terminal")
+                || line.contains("--rdp")
+                || line.contains("--play");
+            if !session {
+                continue;
+            }
+            if let Some(pid) = line.split_whitespace().next().and_then(|s| s.parse::<u32>().ok()) {
+                pids.push(pid);
+            }
+        }
+        if pids.is_empty() {
+            return;
+        }
+        let pid_list = pids
+            .iter()
+            .map(|p| p.to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let script = format!(
+            r#"
+tell application "System Events"
+  repeat with pid in {{{pid_list}}}
+    try
+      tell (first process whose unix id is pid)
+        set frontmost to true
+        repeat with w in windows
+          try
+            set visible of w to true
+          end try
+          try
+            set wt to name of w
+            if wt contains "RustDesk" then
+              set AppleScript's text item delimiters to "RustDesk"
+              set parts to text items of wt
+              set AppleScript's text item delimiters to "Deekx"
+              set name of w to parts as string
+              set AppleScript's text item delimiters to ""
+            end if
+          end try
+          try
+            perform action "AXRaise" of w
+          end try
+        end repeat
+      end tell
+    end try
+  end repeat
+end tell
+"#
+        );
+        let _ = Command::new("osascript").args(["-e", &script]).status();
+    }
 }
 
 /// Motor süreçlerini görev çubuğundan düşür; ana ekran flaşını gizle.
@@ -896,7 +1151,7 @@ Get-CimInstance Win32_Process | ForEach-Object {
   $cl = [string]$_.CommandLine
   if ($cl -match '--connect|--play|--file-transfer|--view-camera|--port-forward|--terminal|--rdp') {
     $session += [uint32]$_.ProcessId
-  } else {
+  } elseif ($cl -match '--server|--cm|--get-id') {
     $hide += [uint32]$_.ProcessId
   }
 }
@@ -959,6 +1214,7 @@ fn brand_macos_engine_best_effort(app: &tauri::AppHandle) {
                     .arg(&plist)
                     .status();
             }
+            // --server Dock’ta durmasın; --connect ayrı DeekxSession.app ile GUI olur.
             let _ = Command::new("plutil")
                 .args(["-replace", "LSUIElement", "-bool", "YES"])
                 .arg(&plist)
