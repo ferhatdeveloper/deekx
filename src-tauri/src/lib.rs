@@ -47,7 +47,7 @@ pub fn run() {
             brand_macos_engine_best_effort(app.handle());
             brand_windows_engine_best_effort(app.handle());
             // Eski süreç Dock/görev çubuğunda RustDesk ikonu tutar; markadan sonra yeniden başlar.
-            restart_engine_server_after_brand();
+            restart_engine_server_after_brand(app.handle());
             engine_cm::start_watcher();
             start_engine_window_guard();
             Ok(())
@@ -1535,9 +1535,13 @@ fn brand_windows_engine_best_effort(app: &tauri::AppHandle) {
     }
 }
 
-fn restart_engine_server_after_brand() {
+fn restart_engine_server_after_brand(app: &tauri::AppHandle) {
+    // Açılışta ajanı kapatıp bırakma: Listem ekranı --server'ı yeniden açmayabilir.
     if engine_server_running() {
         stop_engine_server();
+    }
+    if let Ok(bin) = resolve_rustdesk_bin(app) {
+        let _ = spawn_engine_server(&bin);
     }
 }
 
