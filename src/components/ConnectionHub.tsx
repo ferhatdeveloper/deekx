@@ -55,13 +55,14 @@ export function ConnectionHub({
     () => typeof window !== 'undefined' && window.matchMedia('(min-width: 720px)').matches
   );
 
-  /** Deekx ID = sunucuya kayıtlı motor peer ID. */
+  /** Deekx ID = sunucuya kayıtlı motor peer ID (≥9 hane). Kısa/sahte gösterme. */
   const syncEngineId = async (silent = false) => {
     setEngineSyncing(true);
     try {
       const r = await syncIdFromRustDeskEngine();
-      if (r.ok && r.id) {
-        setMyId(r.id);
+      const clean = (r.id || '').replace(/\D/g, '');
+      if (r.ok && clean.length >= 9) {
+        setMyId(clean);
         setMyPass(getOrCreateLocalPassword());
         if (!silent) {
           onToast(
@@ -72,13 +73,13 @@ export function ConnectionHub({
         }
         return;
       }
-      // Sahte yerel ID GÖSTERME — hbbs’te yok, “ID bulunamadı” üretir
+      // Sahte / kısa ID GÖSTERME — hbbs’te yok
       setMyId('');
       setMyPass(getOrCreateLocalPassword());
       if (!silent) {
         onToast(
           r.error ||
-            'Motor yok / ID alınamadı. deekx-engine kurulu ve sunucuya kayıtlı olmalı.'
+            'Motor kayıtlı değil. deekx-engine kurulu olmalı; Yenile ile tekrar deneyin.'
         );
       }
     } finally {
@@ -307,12 +308,13 @@ export function ConnectionHub({
       >
         <section style={colWait}>
           <div style={eyebrow}>
-            <span style={liveDot} />
-            Bağlantı bekle
+            <span style={myId ? liveDot : liveDotWarn} />
+            {myId ? 'Bağlantı bekle' : engineSyncing ? 'Motor kaydı…' : 'Motor kayıtlı değil'}
           </div>
           <p style={colHint}>
-            ID sunucuya kayıtlı motordan gelir. Karşı tarafa ID + parolayı iletin (birlikte
-            kopyalayabilirsiniz).
+            {myId
+              ? 'ID sunucuya kayıtlı motordan gelir. Karşı tarafa ID + parolayı iletin (birlikte kopyalayabilirsiniz).'
+              : '9+ haneli Deekx ID henüz yok. Motor (--server) sunucuya kayıt olmalı — Yenile’ye basın. Ayrı RustDesk penceresi açılmamalı.'}
           </p>
 
           <div style={idPanel}>
@@ -338,7 +340,9 @@ export function ConnectionHub({
                 </button>
               </div>
             </div>
-            <div style={flatId}>{myId ? formatSessionId(myId) : '—'}</div>
+            <div style={flatId}>
+              {myId ? formatSessionId(myId) : engineSyncing ? '…' : '—'}
+            </div>
             <div style={idGlow} aria-hidden />
           </div>
 
@@ -596,6 +600,11 @@ const liveDot: CSSProperties = {
   borderRadius: '50%',
   background: '#34d399',
   animation: 'dx-soft-pulse 1.8s ease infinite',
+};
+
+const liveDotWarn: CSSProperties = {
+  ...liveDot,
+  background: '#fbbf24',
 };
 
 const colHint: CSSProperties = {

@@ -137,7 +137,15 @@ function isTauri(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
-/** Deekx motor peer ID (`--get-id`). */
+/** Sunucuya kayıtlı peer ID — genelde ≥9 hane. */
+export const MIN_DEEKX_PEER_ID_LEN = 9;
+
+export function isRegisteredPeerId(id: string): boolean {
+  const clean = id.replace(/\D/g, '');
+  return clean.length >= MIN_DEEKX_PEER_ID_LEN && clean.length <= 12;
+}
+
+/** Deekx motor peer ID (`--get-id` / prefs). Kısa/sahte ID reddedilir. */
 export async function fetchRustDeskId(): Promise<{
   ok: boolean;
   id?: string;
@@ -150,7 +158,13 @@ export async function fetchRustDeskId(): Promise<{
     const { invoke } = await import('@tauri-apps/api/core');
     const id = await invoke<string>('rustdesk_get_id');
     const clean = String(id || '').replace(/\D/g, '');
-    if (clean.length < 6) return { ok: false, error: 'Geçersiz motor ID' };
+    if (!isRegisteredPeerId(clean)) {
+      return {
+        ok: false,
+        error:
+          'Motor henüz sunucuya kayıtlı değil (9+ haneli ID yok). Yenile’ye basın.',
+      };
+    }
     return { ok: true, id: clean };
   } catch (e) {
     return {
@@ -181,7 +195,7 @@ export async function ensureRustDeskEngine(): Promise<{ ok: boolean; error?: str
 }
 
 /**
- * Motoru hbbs’te çevrimiçi tut (--server). Boş GUI açılmaz.
+ * Motoru hbbs’te çevrimiçi tut (--server). Ana RustDesk GUI açılmaz.
  * Karşı tarafın “ID bulunamadı” görmemesi için Deekx açıkken gerekli.
  */
 export async function ensureEngineOnline(): Promise<{ ok: boolean; error?: string }> {
@@ -192,7 +206,8 @@ export async function ensureEngineOnline(): Promise<{ ok: boolean; error?: strin
     await invoke('launch_rustdesk', {
       args: ['--server'],
       applyConfig: true,
-      configString: rustdeskDeployString(),
+      // prefs dosyasına yazılır; --config CLI ana pencere riski — gönderme
+      configString: '',
       host: getRustDeskIdServer(),
       key: getRustDeskPubKey(),
       relay: getRustDeskRelayServer(),
@@ -206,9 +221,13 @@ export async function ensureEngineOnline(): Promise<{ ok: boolean; error?: strin
   }
 }
 
+function sleep(ms: number) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
 /**
- * Deekx ID = sunucuya kayıtlı motor peer ID.
- * Parolayı motora yazar (sürekli erişim).
+ * Deekx ID = sunucuya kayıtlı motor peer ID (≥9 hane).
+ * Kısa/sahte ID gösterilmez. Parolayı motora yazar.
  */
 export async function syncIdFromRustDeskEngine(): Promise<{
   ok: boolean;
@@ -220,11 +239,20 @@ export async function syncIdFromRustDeskEngine(): Promise<{
   }
   await ensureRustDeskEngine();
   const online = await ensureEngineOnline();
-  const got = await fetchRustDeskId();
-  if (!got.ok || !got.id) {
+
+  let got = await fetchRustDeskId();
+  // hbbs kaydı / prefs yazımı için birkaç deneme
+  for (let i = 0; i < 6 && (!got.ok || !got.id); i++) {
+    await sleep(600);
+    got = await fetchRustDeskId();
+  }
+
+  if (!got.ok || !got.id || !isRegisteredPeerId(got.id)) {
     return {
       ok: false,
-      error: got.error || 'Motor ID alınamadı — deekx-engine kurulu mu?',
+      error:
+        got.error ||
+        'Motor kayıtlı değil — 9+ haneli ID yok. deekx-engine ve sunucu ayarını kontrol edin.',
     };
   }
   const id = setLocalId(got.id);
@@ -280,7 +308,7 @@ export async function openRustDeskConnection(
       await invoke('launch_rustdesk', {
         args: launch.cliArgs,
         applyConfig: true,
-        configString: rustdeskDeployString(),
+        configString: '',
         host: getRustDeskIdServer(),
         key: getRustDeskPubKey(),
         relay: getRustDeskRelayServer(),

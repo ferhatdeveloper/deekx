@@ -38,10 +38,10 @@ export function getOrCreateLocalId(): string {
   }
 }
 
-/** Motor / elle ID yaz (boşluksuz rakam). */
+/** Motor / elle ID yaz (boşluksuz rakam). Kısa/sahte ID kaydedilmez. */
 export function setLocalId(id: string): string {
   const clean = id.replace(/\D/g, '');
-  if (clean.length < 6) return getOrCreateLocalId();
+  if (clean.length < 9) return '';
   try {
     localStorage.setItem(ID_KEY, clean);
   } catch {

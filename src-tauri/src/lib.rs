@@ -2,12 +2,20 @@ mod lan_discovery;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use tauri::Manager;
 
-static CONFIG_APPLIED: AtomicBool = AtomicBool::new(false);
+/// hbbs’e kayıtlı peer ID genelde ≥9 hane. Kısa değer = parse gürültüsü / kayıt yok.
+const MIN_PEER_ID_LEN: usize = 9;
+const MAX_PEER_ID_LEN: usize = 12;
+
+static SERVER_SPAWNED: AtomicBool = AtomicBool::new(false);
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -197,64 +205,114 @@ fn rustdesk_engine_status(app: tauri::AppHandle) -> Result<serde_json::Value, St
     }
 }
 
-/// `rustdesk --get-id` — motorun ürettiği peer ID.
+fn is_valid_peer_id(id: &str) -> bool {
+    let len = id.len();
+    (MIN_PEER_ID_LEN..=MAX_PEER_ID_LEN).contains(&len) && id.chars().all(|c| c.is_ascii_digit())
+}
+
+/// Yalnızca satırın tamamı 9–12 haneli rakam ise kabul et.
+/// Karışık Flutter/stderr satırlarından digit toplamak sahte 7 haneli ID üretir — YASAK.
+fn parse_peer_id_line(line: &str) -> Option<String> {
+    let t = line.trim();
+    if is_valid_peer_id(t) {
+        return Some(t.to_string());
+    }
+    None
+}
+
+fn parse_peer_id_from_text(text: &str) -> Option<String> {
+    text.lines().find_map(parse_peer_id_line)
+}
+
+/// Windows’ta konsol/Flutter yan penceresini bastır (özellikle --server / --get-id).
+fn configure_engine_cmd(cmd: &mut Command, hide_window: bool) {
+    cmd.stdin(Stdio::null());
+    if hide_window {
+        cmd.stdout(Stdio::null()).stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+    }
+}
+
+fn engine_output(bin: &PathBuf, args: &[&str]) -> Result<std::process::Output, String> {
+    let mut cmd = Command::new(bin);
+    cmd.args(args).env("RUSTDESK_GET_ID", "1");
+    // output() için stdout/stderr gerekir — CREATE_NO_WINDOW yeterli
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("motor komutu başarısız ({args:?}): {e}"))
+}
+
+fn engine_prefs_id_path() -> Option<PathBuf> {
+    engine_prefs2_path().map(|p| p.with_file_name("RustDesk.toml"))
+}
+
+fn read_id_from_prefs() -> Option<String> {
+    let path = engine_prefs_id_path()?;
+    let text = std::fs::read_to_string(path).ok()?;
+    for line in text.lines() {
+        let t = line.trim();
+        for (prefix, quote) in [("id = '", '\''), ("id = \"", '"')] {
+            if let Some(rest) = t.strip_prefix(prefix) {
+                if let Some(id) = rest.strip_suffix(quote) {
+                    let digits: String = id.chars().filter(|c| c.is_ascii_digit()).collect();
+                    if is_valid_peer_id(&digits) {
+                        return Some(digits);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// `rustdesk --get-id` + prefs — yalnızca ≥9 haneli gerçek peer ID.
 #[tauri::command]
 fn rustdesk_get_id(app: tauri::AppHandle) -> Result<String, String> {
     let bin = resolve_rustdesk_bin(&app)?;
-    let output = Command::new(&bin)
-        .arg("--get-id")
-        .env("RUSTDESK_GET_ID", "1")
-        .output()
-        .map_err(|e| format!("--get-id çalıştırılamadı: {e}"))?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    // Önce yalnızca stdout — stderr Flutter gürültüsü içerir
-    let from_stdout = stdout
-        .lines()
-        .map(str::trim)
-        .find_map(|l| {
-            let digits: String = l.chars().filter(|c| c.is_ascii_digit()).collect();
-            if digits.len() >= 6 && digits.len() <= 12 {
-                Some(digits)
-            } else {
-                None
-            }
-        });
-    if let Some(id) = from_stdout {
+
+    // 1) CLI stdout (gizli pencere)
+    if let Ok(output) = engine_output(&bin, &["--get-id"]) {
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        if let Some(id) = parse_peer_id_from_text(&stdout) {
+            return Ok(id);
+        }
+        // stderr’e düşme — Flutter gürültüsü sahte ID üretir
+    }
+
+    // 2) RustDesk.toml içindeki id
+    if let Some(id) = read_id_from_prefs() {
         return Ok(id);
     }
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let text = format!("{stdout}\n{stderr}");
-    let id = text
-        .lines()
-        .map(str::trim)
-        .find_map(|l| {
-            let digits: String = l.chars().filter(|c| c.is_ascii_digit()).collect();
-            if digits.len() >= 6 && digits.len() <= 12 {
-                Some(digits)
-            } else {
-                None
-            }
-        })
-        .ok_or_else(|| {
-            format!(
-                "Deekx motor ID okunamadı. Çıktı: {}",
-                text.chars().take(160).collect::<String>()
-            )
-        })?;
-    Ok(id)
+
+    Err(
+        "Motor kayıtlı değil — 9+ haneli Deekx ID yok. --server çalışıyor ve sunucu ayarlı olmalı."
+            .into(),
+    )
 }
 
-/// Kalıcı (unattended) parola — motor `--password`.
+/// Kalıcı (unattended) parola — motor `--password` (gizli).
 #[tauri::command]
 fn rustdesk_set_password(app: tauri::AppHandle, password: String) -> Result<(), String> {
     let bin = resolve_rustdesk_bin(&app)?;
-    let status = Command::new(&bin)
-        .arg("--password")
-        .arg(&password)
+    let mut cmd = Command::new(&bin);
+    cmd.arg("--password").arg(&password);
+    configure_engine_cmd(&mut cmd, true);
+    let status = cmd
         .status()
         .map_err(|e| format!("--password çalıştırılamadı: {e}"))?;
     if !status.success() {
-        return Err("Parola ayarlanamadı — Deekx motor ve yetki gerekli.".into());
+        return Err(
+            "Parola ayarlanamadı — taşınabilir motorda yönetici kurulumu gerekebilir.".into(),
+        );
     }
     Ok(())
 }
@@ -368,11 +426,12 @@ fn write_engine_server_prefs(host: &str, key: &str, relay: &str) -> Result<(), S
     Ok(())
 }
 
-/// Apply self-host config (prefs yaz; --config yönetici ister, yedek).
+/// Apply self-host config — yalnızca prefs dosyası.
+/// `--config` CLI yönetici ister ve Windows’ta RustDesk ana penceresini tetikleyebilir; kullanılmaz.
 #[tauri::command]
 fn rustdesk_apply_config(
-    app: tauri::AppHandle,
-    config_string: Option<String>,
+    _app: tauri::AppHandle,
+    _config_string: Option<String>,
     host: Option<String>,
     key: Option<String>,
     relay: Option<String>,
@@ -382,26 +441,28 @@ fn rustdesk_apply_config(
         "HROZ0LJA3iFUR7BfH3Yo5fDZWbJ0sUR4hjjVZT2GPW4=".into()
     });
     let relay = relay.unwrap_or_else(|| host.clone());
-
     write_engine_server_prefs(&host, &key, &relay)?;
-
-    // Opsiyonel CLI — macOS'ta sık "administrative privileges" ile düşer; yok say.
-    if let Some(cfg) = config_string.filter(|s| !s.is_empty()) {
-        if !CONFIG_APPLIED.swap(true, Ordering::SeqCst) {
-            let bin = resolve_rustdesk_bin(&app)?;
-            let _ = Command::new(&bin).arg("--config").arg(&cfg).status();
-        }
-    }
     Ok(())
 }
 
-/// Spawn Deekx engine sidecar. Empty args rejected (avoids opening home UI).
+fn args_are_headless_server(args: &[String]) -> bool {
+    args.first().map(|a| a == "--server").unwrap_or(false)
+}
+
+fn args_open_home_ui(args: &[String]) -> bool {
+    args.is_empty()
+        || args.iter().any(|a| a.is_empty())
+        || args.first().map(|a| !a.starts_with("--")).unwrap_or(true)
+}
+
+/// Spawn Deekx engine sidecar.
+/// `--server` gizlenir (ayrı RustDesk ana penceresi yok). Boş argüman reddedilir.
 #[tauri::command]
 fn launch_rustdesk(
     app: tauri::AppHandle,
     args: Vec<String>,
     apply_config: Option<bool>,
-    config_string: Option<String>,
+    _config_string: Option<String>,
     host: Option<String>,
     key: Option<String>,
     relay: Option<String>,
@@ -415,20 +476,74 @@ fn launch_rustdesk(
         });
         let relay = relay.unwrap_or_else(|| host.clone());
         let _ = write_engine_server_prefs(&host, &key, &relay);
-        if let Some(cfg) = config_string.filter(|s| !s.is_empty()) {
-            if !CONFIG_APPLIED.swap(true, Ordering::SeqCst) {
-                let _ = Command::new(&bin).arg("--config").arg(&cfg).status();
-            }
-        }
+        // --config CLI kasıtlı yok: admin ister + ana pencere açabilir
     }
 
-    if args.is_empty() {
-        return Err("Motor boş argümanla başlatılmaz (ana pencere engellendi)".into());
+    if args_open_home_ui(&args) {
+        return Err("Motor boş/geçersiz argümanla başlatılmaz (RustDesk ana pencere engellendi)".into());
     }
+
+    let headless = args_are_headless_server(&args);
 
     let mut cmd = Command::new(&bin);
     cmd.args(&args);
+    // --server: penceresiz. --connect vb.: oturum penceresi gerekli.
+    configure_engine_cmd(&mut cmd, headless);
     cmd.spawn()
         .map_err(|e| format!("Deekx motor başlatılamadı ({}): {e}", bin.display()))?;
+
+    if headless {
+        SERVER_SPAWNED.store(true, Ordering::SeqCst);
+        // Portable ilk extract / Flutter flaş — ID ve hide için kısa bekle
+        std::thread::sleep(Duration::from_millis(500));
+        hide_engine_ui_windows_best_effort();
+    }
     Ok(())
+}
+
+/// Deekx host açıkken motorun RustDesk ana penceresini gizle (best-effort).
+/// Dikkat: başlık tam "Deekx" olan Tauri host penceresine dokunma.
+fn hide_engine_ui_windows_best_effort() {
+    #[cfg(windows)]
+    {
+        let script = r#"
+$code = @'
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public class DeekxHideEngine {
+  public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
+  [DllImport("user32.dll")] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);
+  public static void Run() {
+    EnumWindows((h, l) => {
+      if (!IsWindowVisible(h)) return true;
+      var sb = new StringBuilder(256);
+      GetWindowText(h, sb, 256);
+      var t = sb.ToString();
+      // Yalnızca motor UI — Deekx host (başlık "Deekx") gizlenmez
+      if (t == "RustDesk" || t.StartsWith("RustDesk ") || t == "Deekx Engine" || t.StartsWith("Deekx Engine"))
+        ShowWindow(h, 0);
+      return true;
+    }, IntPtr.Zero);
+  }
+}
+'@
+try { Add-Type -TypeDefinition $code -ErrorAction SilentlyContinue } catch {}
+try { [DeekxHideEngine]::Run() } catch {}
+"#;
+        let mut cmd = Command::new("powershell");
+        cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            script,
+        ]);
+        configure_engine_cmd(&mut cmd, true);
+        let _ = cmd.status();
+    }
 }
