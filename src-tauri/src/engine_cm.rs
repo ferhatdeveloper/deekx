@@ -554,10 +554,10 @@ fn macos_cm_snapshot() -> Result<EngineCmStatus, String> {
 tell application "System Events"
   set blob to ""
   set winTitle to ""
-  repeat with p in (every process whose name is "RustDesk" or name is "DeekxEngine" or name is "deekx-engine" or name is "Deekx Engine")
+  repeat with p in (every process whose name is "RustDesk" or name is "DeekxEngine" or name is "deekx-engine" or name is "Deekx Engine" or name is "Deekx")
     try
       set pname to name of p
-      if pname is "RustDesk" or pname is "DeekxEngine" or pname is "deekx-engine" or pname is "Deekx Engine" then
+      if pname is "RustDesk" or pname is "DeekxEngine" or pname is "deekx-engine" or pname is "Deekx Engine" or pname is "Deekx" then
         repeat with w in windows of p
           try
             set wt to name of w
@@ -617,7 +617,7 @@ fn macos_cm_hide() -> Result<(), String> {
     }
     let script = r#"
 tell application "System Events"
-  repeat with p in (every process whose name is "RustDesk" or name is "DeekxEngine" or name is "deekx-engine" or name is "Deekx Engine")
+  repeat with p in (every process whose name is "RustDesk" or name is "DeekxEngine" or name is "deekx-engine" or name is "Deekx Engine" or name is "Deekx")
     try
       repeat with w in windows of p
         try
@@ -646,7 +646,7 @@ fn macos_cm_click(labels: &[&str]) -> Result<(), String> {
         r#"
 tell application "System Events"
   set labels to {{{list}}}
-  repeat with p in (every process whose name is "RustDesk" or name is "DeekxEngine" or name is "deekx-engine" or name is "Deekx Engine")
+  repeat with p in (every process whose name is "RustDesk" or name is "DeekxEngine" or name is "deekx-engine" or name is "Deekx Engine" or name is "Deekx")
     try
       repeat with w in windows of p
         try
@@ -703,7 +703,7 @@ fn macos_cm_toggle(name: &str) -> Result<(), String> {
     let script = format!(
         r#"
 tell application "System Events"
-  repeat with p in (every process whose name is "RustDesk" or name is "DeekxEngine" or name is "deekx-engine")
+  repeat with p in (every process whose name is "RustDesk" or name is "DeekxEngine" or name is "deekx-engine" or name is "Deekx Engine" or name is "Deekx")
     try
       repeat with w in windows of p
         try

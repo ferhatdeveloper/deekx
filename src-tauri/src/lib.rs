@@ -391,7 +391,8 @@ fn replace_toml_quoted(src: &str, key: &str, val: &str) -> String {
 }
 
 /// Taşınabilir motor `--password` kurulum+admin ister ve çoğu kez exit 0 döner.
-/// 1.5.5 kalıcı parolayı RustDesk.toml içinden okur.
+/// 1.5.5 kalıcı parolayı RustDesk.toml içinden okur; `--server` ayaktayken
+/// eski (hash’li) parolayı toml’a geri yazabilir — yazmadan önce süreç durmalı.
 fn write_engine_permanent_password(password: &str) -> Result<bool, String> {
     let password = password.trim();
     if password.len() < 4 {
@@ -409,7 +410,6 @@ fn write_engine_permanent_password(password: &str) -> Result<bool, String> {
     let current = read_toml_quoted(&text, "password").unwrap_or_default();
     let salt = read_toml_quoted(&text, "salt").unwrap_or_default();
     let stamp_path = path.with_file_name("deekx-password.stamp");
-    // Damga tek başına yetmez: --server toml'u hash'leyip eski parolayı geri yazabiliyordu.
     if engine_password_storage_matches(&current, &salt, password) {
         let _ = std::fs::write(&stamp_path, password);
         return Ok(false);
@@ -420,6 +420,17 @@ fn write_engine_permanent_password(password: &str) -> Result<bool, String> {
     Ok(true)
 }
 
+fn read_engine_password_storage() -> (String, String, String) {
+    let Some(path) = engine_prefs_id_path() else {
+        return (String::new(), String::new(), String::new());
+    };
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let current = read_toml_quoted(&text, "password").unwrap_or_default();
+    let salt = read_toml_quoted(&text, "salt").unwrap_or_default();
+    let stamp = std::fs::read_to_string(path.with_file_name("deekx-password.stamp")).unwrap_or_default();
+    (current, salt, stamp)
+}
+
 fn engine_password_storage_matches(storage: &str, salt: &str, plain: &str) -> bool {
     if storage.is_empty() || plain.is_empty() {
         return false;
@@ -427,13 +438,23 @@ fn engine_password_storage_matches(storage: &str, salt: &str, plain: &str) -> bo
     if storage == plain {
         return true;
     }
-    if let Some(h1) = decode_permanent_password_h1(storage) {
+    // 1.5.5 disk biçimi: 01 + şifreli(00 + base64(h1)). Makine anahtarı olmadan
+    // çözülmez; yalnızca düz 00+base64(h1) (ara/hash) doğrulanır.
+    if let Some(h1) = decode_permanent_password_h1_unencrypted(storage) {
         if salt.is_empty() {
             return false;
         }
         return compute_permanent_password_h1(plain, salt) == h1;
     }
     false
+}
+
+/// 1.5.5 `01…` yerel şifreli kalıcı parola — UI rakam parolası değildir.
+fn engine_password_storage_opaque(storage: &str) -> bool {
+    if storage.is_empty() || storage.chars().all(|c| c.is_ascii_digit()) {
+        return false;
+    }
+    storage.starts_with("00") || storage.starts_with("01")
 }
 
 fn compute_permanent_password_h1(password: &str, salt: &str) -> [u8; 32] {
@@ -447,7 +468,7 @@ fn compute_permanent_password_h1(password: &str, salt: &str) -> [u8; 32] {
     h1
 }
 
-fn decode_permanent_password_h1(storage: &str) -> Option<[u8; 32]> {
+fn decode_permanent_password_h1_unencrypted(storage: &str) -> Option<[u8; 32]> {
     use base64::Engine;
     let encoded = storage.strip_prefix("00")?;
     let bytes = base64::engine::general_purpose::STANDARD
@@ -464,21 +485,7 @@ fn decode_permanent_password_h1(storage: &str) -> Option<[u8; 32]> {
 fn engine_server_running() -> bool {
     #[cfg(target_os = "macos")]
     {
-        let rustdesk = Command::new("pgrep")
-            .args(["-f", "RustDesk --server"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        let deekx = Command::new("pgrep")
-            .args(["-f", "deekx-engine --server"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        rustdesk || deekx
+        mac_engine_server_running()
     }
     #[cfg(target_os = "windows")]
     {
@@ -516,12 +523,9 @@ fn engine_server_running() -> bool {
 fn stop_engine_server() {
     #[cfg(target_os = "macos")]
     {
-        let _ = Command::new("pkill")
-            .args(["-f", "RustDesk --server"])
-            .status();
-        let _ = Command::new("pkill")
-            .args(["-f", "deekx-engine --server"])
-            .status();
+        for pat in ["RustDesk --server", "deekx-engine --server", "Deekx --server"] {
+            let _ = Command::new("pkill").args(["-f", pat]).status();
+        }
     }
     #[cfg(target_os = "windows")]
     {
@@ -538,7 +542,27 @@ fn stop_engine_server() {
         let _ = cmd.status();
     }
     SERVER_SPAWNED.store(false, Ordering::SeqCst);
-    std::thread::sleep(Duration::from_millis(400));
+    for _ in 0..25 {
+        if !engine_server_running() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(80));
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn mac_engine_server_running() -> bool {
+    ["RustDesk --server", "deekx-engine --server", "Deekx --server"]
+        .iter()
+        .any(|pat| {
+            Command::new("pgrep")
+                .args(["-f", pat])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false)
+        })
 }
 
 fn spawn_engine_server(bin: &PathBuf) -> Result<(), String> {
@@ -576,20 +600,38 @@ fn apply_password_runtime_options() {
 }
 
 /// Kalıcı (unattended) parola — prefs dosyasına yaz (CLI --password kurulum ister).
-/// `--server` toml’u bellekte tutar; yazımdan sonra süreç yeniden başlar.
+/// `--server` toml’u bellekte tutar; önce süreç durur, parola yazılır, sonra açılır.
 #[tauri::command]
 fn rustdesk_set_password(app: tauri::AppHandle, password: String) -> Result<(), String> {
     let password = password.trim().to_string();
-    let changed = write_engine_permanent_password(&password)?;
-    apply_password_runtime_options();
+    if password.len() < 4 {
+        return Err("Parola en az 4 karakter olmalı".into());
+    }
     let already = RUNTIME_PASSWORD
         .lock()
         .map(|g| g.as_str() == password)
         .unwrap_or(false);
-    // Çalışan --server toml’u yeniden okumaz. İlk senkron / parola değişiminde yenile.
-    if engine_server_running() && (changed || !already) {
-        let bin = resolve_rustdesk_bin(&app)?;
+    let (current, salt, stamp) = read_engine_password_storage();
+    let matches = engine_password_storage_matches(&current, &salt, &password);
+    // Aynı oturumda motor parolayı 01… şifrelemiş olabilir; damga UI ile aynıysa dokunma.
+    let keep_opaque =
+        already && engine_password_storage_opaque(&current) && stamp.trim() == password;
+    let need_write = !matches && !keep_opaque;
+    let running = engine_server_running();
+    // İlk senkron: leftover --server eski parolayı bellekte tutuyor olabilir.
+    let need_restart = running && (!already || need_write);
+
+    if need_restart {
         stop_engine_server();
+    }
+    if need_write {
+        let _ = write_engine_permanent_password(&password)?;
+    } else if let Some(path) = engine_prefs_id_path() {
+        let _ = std::fs::write(path.with_file_name("deekx-password.stamp"), &password);
+    }
+    apply_password_runtime_options();
+    if need_restart {
+        let bin = resolve_rustdesk_bin(&app)?;
         spawn_engine_server(&bin)?;
     }
     if let Ok(mut g) = RUNTIME_PASSWORD.lock() {
