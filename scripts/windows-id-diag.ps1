@@ -8,13 +8,14 @@ $engine = Join-Path $EngineDir "deekx-engine.exe"
 $rustdesk = Join-Path $EngineDir "RustDesk.exe"
 if (-not (Test-Path $rustdesk)) { $rustdesk = Join-Path $EngineDir "rustdesk.exe" }
 
-function Show-ProcOut([string]$label, [string]$exe, [string]$args, [bool]$noWindow) {
+function Show-ProcOut([string]$label, [string]$exe, [string]$argLine, [bool]$noWindow, [string]$cwd = "") {
   Write-Host "---- $label ----"
-  Write-Host "exe=$exe args=$args CreateNoWindow=$noWindow cwd=$((Get-Location).Path)"
+  if (-not $cwd) { $cwd = Split-Path $exe -Parent }
+  Write-Host "exe=$exe args=[$argLine] CreateNoWindow=$noWindow cwd=$cwd"
   $psi = New-Object System.Diagnostics.ProcessStartInfo
   $psi.FileName = $exe
-  $psi.Arguments = $args
-  $psi.WorkingDirectory = Split-Path $exe -Parent
+  $psi.Arguments = $argLine
+  $psi.WorkingDirectory = $cwd
   $psi.RedirectStandardOutput = $true
   $psi.RedirectStandardError = $true
   $psi.UseShellExecute = $false
@@ -76,15 +77,10 @@ if (Test-Path $engine) {
 }
 
 # 1) CWD = engine dir vs Deekx-like other dir
-Push-Location $EngineDir
-Show-ProcOut "RustDesk --get-id CREATE_NO_WINDOW cwd=engine" $rustdesk "--get-id" $true
-Show-ProcOut "deekx-engine --get-id CREATE_NO_WINDOW cwd=engine" $engine "--get-id" $true
-Show-ProcOut "deekx-engine --get-id window cwd=engine" $engine "--get-id" $false
-Pop-Location
-
-Push-Location $env:TEMP
-Show-ProcOut "deekx-engine --get-id CREATE_NO_WINDOW cwd=TEMP (Tauri default)" $engine "--get-id" $true
-Pop-Location
+Show-ProcOut "RustDesk --get-id CREATE_NO_WINDOW cwd=engine" $rustdesk "--get-id" $true $EngineDir
+Show-ProcOut "deekx-engine --get-id CREATE_NO_WINDOW cwd=engine" $engine "--get-id" $true $EngineDir
+Show-ProcOut "deekx-engine --get-id window cwd=engine" $engine "--get-id" $false $EngineDir
+Show-ProcOut "deekx-engine --get-id CREATE_NO_WINDOW cwd=TEMP (Tauri default)" $engine "--get-id" $true $env:TEMP
 
 # cmd pipe (FAQ | more equivalent)
 Write-Host "---- cmd /c deekx-engine --get-id ----"
@@ -107,9 +103,8 @@ Write-Host ("server_pid={0} has_exited={1}" -f $srv.Id, $srv.HasExited)
 Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'deekx-engine|RustDesk|rustdesk' } |
   ForEach-Object { Write-Host ("proc pid={0} name={1} cmd={2}" -f $_.ProcessId, $_.Name, $_.CommandLine) }
 
-Push-Location $env:TEMP
-Show-ProcOut "after --server: --get-id cwd=TEMP" $engine "--get-id" $true
-Pop-Location
+Show-ProcOut "after --server: --get-id cwd=TEMP" $engine "--get-id" $true $env:TEMP
+Show-ProcOut "after --server: --get-id cwd=engine" $engine "--get-id" $true $EngineDir
 
 Dump-Configs
 
