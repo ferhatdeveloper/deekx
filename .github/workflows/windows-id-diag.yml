@@ -1,0 +1,52 @@
+# Windows motor ID teşhisi — Mac'ten rustdesk.exe çalışmaz; windows-latest kanıt üretir.
+name: Windows ID diag
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/windows-id-diag.yml"
+      - "scripts/windows-id-diag.ps1"
+
+permissions:
+  contents: read
+
+jobs:
+  diag:
+    name: deekx-engine --get-id
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Stage MSI sidecar like production
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $dest = Join-Path $env:GITHUB_WORKSPACE "diag-engine"
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          $msi = Join-Path $env:RUNNER_TEMP "rustdesk.msi"
+          Invoke-WebRequest -Uri "https://github.com/rustdesk/rustdesk/releases/download/1.5.5/rustdesk-1.5.5-x86_64.msi" -OutFile $msi
+          $extract = Join-Path $env:RUNNER_TEMP "rustdesk-msi"
+          New-Item -ItemType Directory -Force -Path $extract | Out-Null
+          Start-Process msiexec.exe -Wait -ArgumentList @("/a", $msi, "/qn", "TARGETDIR=$extract")
+          $exe = Get-ChildItem -Path $extract -Recurse -Filter "rustdesk.exe" | Select-Object -First 1
+          if (-not $exe) { $exe = Get-ChildItem -Path $extract -Recurse -Filter "RustDesk.exe" | Select-Object -First 1 }
+          if (-not $exe) { throw "rustdesk.exe yok" }
+          Copy-Item -Force -Recurse (Join-Path $exe.Directory.FullName "*") $dest
+          Copy-Item -Force (Join-Path $dest "RustDesk.exe") (Join-Path $dest "deekx-engine.exe") -ErrorAction SilentlyContinue
+          if (-not (Test-Path (Join-Path $dest "deekx-engine.exe"))) {
+            Copy-Item -Force (Join-Path $dest "rustdesk.exe") (Join-Path $dest "deekx-engine.exe")
+          }
+          Get-ChildItem $dest | Format-Table Name, Length
+
+      - name: Brand sidecar
+        shell: pwsh
+        run: |
+          $dest = Join-Path $env:GITHUB_WORKSPACE "diag-engine"
+          $ico = Join-Path $env:GITHUB_WORKSPACE "src-tauri/icons/icon.ico"
+          & (Join-Path $env:GITHUB_WORKSPACE "scripts/brand-windows-engine.ps1") -EngineDir $dest -IconPath $ico
+
+      - name: Run ID diagnostics
+        shell: pwsh
+        run: |
+          & (Join-Path $env:GITHUB_WORKSPACE "scripts/windows-id-diag.ps1") -EngineDir (Join-Path $env:GITHUB_WORKSPACE "diag-engine")
