@@ -1,4 +1,4 @@
-# Deekx — Windows motor sunucusunu id.exfinpdks.com yapar (rs-ny public'i ezer).
+# Deekx - Windows motor sunucusunu id.exfinpdks.com yapar (rs-ny public'i ezer).
 # Yonetici gerekmez. Deekx / motor KAPALIYKEN calistirin, sonra acin.
 $ErrorActionPreference = 'Stop'
 
@@ -31,7 +31,7 @@ $sb = New-Object System.Text.StringBuilder
 [void]$sb.AppendLine("key = '$PubKey'")
 if ($localIp) { [void]$sb.AppendLine("local-ip-addr = '$localIp'") }
 
-# UTF-8 BOM YOK — PowerShell 5 Set-Content -Encoding UTF8 BOM ekler, TOML bozulur
+# UTF-8 BOM YOK - PowerShell 5 Set-Content -Encoding UTF8 BOM ekler, TOML bozulur
 $utf8NoBom = New-Object System.Text.UTF8Encoding $false
 [System.IO.File]::WriteAllText($ConfigFile, $sb.ToString(), $utf8NoBom)
 
@@ -42,4 +42,4 @@ Write-Host "Sonraki adimlar:"
 Write-Host "  1) Gorev Yoneticisi'nden RustDesk / deekx-engine / Deekx'i tamamen kapat"
 Write-Host "  2) Deekx'i yeniden ac; kendi ID'nin gelmesini bekle"
 Write-Host "  3) Diger makineye baglanirken O makinenin ID'sini yaz (Mac ornek: 360991696)"
-Write-Host "  4) Eski rs-ny ID'leri bu sunucuda YOK — 'ID bulunamadi' normal"
+Write-Host "  4) Eski rs-ny ID'leri bu sunucuda YOK - 'ID bulunamadi' normal"
