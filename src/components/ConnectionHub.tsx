@@ -89,7 +89,16 @@ export function ConnectionHub({
 
   useEffect(() => {
     setMyPass(getOrCreateLocalPassword());
-    void syncEngineId(true);
+    let cancelled = false;
+    void (async () => {
+      await syncEngineId(true);
+      if (cancelled) return;
+      await new Promise((r) => setTimeout(r, 1800));
+      if (!cancelled) await syncEngineId(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

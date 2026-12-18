@@ -239,13 +239,16 @@ export async function syncIdFromRustDeskEngine(): Promise<{
     return { ok: false, error: 'Motor yalnızca masaüstünde' };
   }
   await ensureRustDeskEngine();
-  // Parolayı --server ayağa kalkmadan yaz; aksi halde motor eski/boş parolayı tutar.
+  // Önce --get-id ile tam motor toml (enc_id/key_pair) oluşsun; parola sonra yazılır.
+  let got = await fetchRustDeskId();
   const pwEarly = getOrCreateLocalPassword();
   setLocalPassword(pwEarly);
   await setRustDeskPassword(pwEarly);
   const online = await ensureEngineOnline();
 
-  let got = await fetchRustDeskId();
+  if (!got.ok || !got.id) {
+    got = await fetchRustDeskId();
+  }
   // hbbs kaydı / prefs yazımı için birkaç deneme
   for (let i = 0; i < 6 && (!got.ok || !got.id); i++) {
     await sleep(600);

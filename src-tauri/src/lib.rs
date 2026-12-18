@@ -2,10 +2,11 @@ mod engine_cm;
 mod lan_discovery;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tauri::Manager;
 
@@ -50,6 +51,7 @@ pub fn run() {
             restart_engine_server_after_brand(app.handle());
             engine_cm::start_watcher();
             start_engine_window_guard();
+            dump_ci_id_if_requested(app.handle());
             Ok(())
         })
         .run(tauri::generate_context!())
@@ -125,6 +127,8 @@ fn resolve_rustdesk_bin(app: &tauri::AppHandle) -> Result<PathBuf, String> {
             res.join("resources").join("rustdesk").join("deekx-engine.exe"),
             res.join("resources").join("rustdesk").join("deekx-engine"),
             res.join("resources").join("rustdesk").join("deekx-engine.sh"),
+            res.join("resources").join("rustdesk").join("RustDesk.exe"),
+            res.join("rustdesk").join("RustDesk.exe"),
             res.join("deekx-engine.exe"),
             res.join("deekx-engine"),
         ];
@@ -137,19 +141,24 @@ fn resolve_rustdesk_bin(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            for name in [
-                "deekx-engine.exe",
-                "deekx-engine",
-                "rustdesk.exe",
-                "rustdesk",
-            ] {
-                let c = dir.join(name);
-                if c.is_file() {
-                    return Ok(c);
-                }
-                let nested = dir.join("rustdesk").join(name);
-                if nested.is_file() {
-                    return Ok(nested);
+            // NSIS: $INSTDIR\deekx.exe + $INSTDIR\resources\rustdesk\deekx-engine.exe
+            let nested_dirs = [
+                dir.join("resources").join("rustdesk"),
+                dir.join("rustdesk"),
+                dir.to_path_buf(),
+            ];
+            for folder in nested_dirs {
+                for name in [
+                    "deekx-engine.exe",
+                    "deekx-engine",
+                    "RustDesk.exe",
+                    "rustdesk.exe",
+                    "rustdesk",
+                ] {
+                    let c = folder.join(name);
+                    if c.is_file() {
+                        return Ok(c);
+                    }
                 }
             }
         }
@@ -258,9 +267,12 @@ fn configure_engine_cmd(cmd: &mut Command, hide_window: bool) {
     }
 }
 
-fn engine_output(bin: &PathBuf, args: &[&str]) -> Result<std::process::Output, String> {
+fn engine_output(bin: &PathBuf, args: &[&str]) -> Result<Output, String> {
     let mut cmd = Command::new(bin);
     cmd.args(args).env("RUSTDESK_GET_ID", "1");
+    if let Some(dir) = bin.parent() {
+        cmd.current_dir(dir);
+    }
     // output() için stdout/stderr gerekir — CREATE_NO_WINDOW yeterli
     #[cfg(windows)]
     {
@@ -268,8 +280,41 @@ fn engine_output(bin: &PathBuf, args: &[&str]) -> Result<std::process::Output, S
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
     cmd.stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("motor komutu başarısız ({args:?}): {e}"))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("motor komutu başarısız ({args:?}): {e}"))?;
+    let started = Instant::now();
+    let timeout = Duration::from_secs(12);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let mut stdout = Vec::new();
+                let mut stderr = Vec::new();
+                if let Some(mut out) = child.stdout.take() {
+                    let _ = out.read_to_end(&mut stdout);
+                }
+                if let Some(mut err) = child.stderr.take() {
+                    let _ = err.read_to_end(&mut stderr);
+                }
+                return Ok(Output {
+                    status,
+                    stdout,
+                    stderr,
+                });
+            }
+            Ok(None) => {
+                if started.elapsed() > timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("motor komutu zaman aşımı ({args:?})"));
+                }
+                std::thread::sleep(Duration::from_millis(40));
+            }
+            Err(e) => return Err(format!("motor komutu beklenemedi ({args:?}): {e}")),
+        }
+    }
 }
 
 fn engine_prefs_id_path() -> Option<PathBuf> {
@@ -295,29 +340,160 @@ fn read_id_from_prefs() -> Option<String> {
     None
 }
 
-/// `rustdesk --get-id` + prefs — yalnızca ≥9 haneli gerçek peer ID.
+fn parse_generated_id_line(line: &str) -> Option<String> {
+    let idx = line.find("Generated id ")?;
+    let digits: String = line[idx + "Generated id ".len()..]
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    if is_valid_peer_id(&digits) {
+        Some(digits)
+    } else {
+        None
+    }
+}
+
+fn parse_generated_id_file(path: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    text.lines().rev().find_map(parse_generated_id_line)
+}
+
+/// 1.5.5 ID’yi enc_id olarak saklar; düz `id` prefs yedekleri boş kalır.
+/// `--get-id` logundaki `Generated id #########` gerçek peer ID’dir.
+fn read_id_from_engine_logs() -> Option<String> {
+    let mut roots = Vec::new();
+    #[cfg(windows)]
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        roots.push(PathBuf::from(appdata).join("RustDesk").join("log"));
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(home) = std::env::var_os("HOME") {
+        let home = PathBuf::from(home);
+        roots.push(home.join("Library/Logs/RustDesk"));
+        roots.push(home.join("Library/Preferences/com.carriez.RustDesk"));
+    }
+    for root in roots {
+        if let Some(id) = parse_generated_id_file(&root) {
+            return Some(id);
+        }
+        let Ok(entries) = std::fs::read_dir(&root) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file() {
+                if let Some(id) = parse_generated_id_file(&path) {
+                    return Some(id);
+                }
+            } else if path.is_dir() {
+                let Ok(inner) = std::fs::read_dir(&path) else {
+                    continue;
+                };
+                for file in inner.flatten() {
+                    if let Some(id) = parse_generated_id_file(&file.path()) {
+                        return Some(id);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn read_peer_id_from_engine(bin: &PathBuf) -> Option<String> {
+    if let Ok(output) = engine_output(bin, &["--get-id"]) {
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        if let Some(id) = parse_peer_id_from_text(&stdout) {
+            return Some(id);
+        }
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if let Some(id) = parse_peer_id_from_text(&stderr) {
+            return Some(id);
+        }
+        if let Some(id) = stdout.lines().chain(stderr.lines()).find_map(parse_generated_id_line)
+        {
+            return Some(id);
+        }
+    }
+    read_id_from_prefs().or_else(read_id_from_engine_logs)
+}
+
+/// Motor toml’unu tam şema ile oluştursun — yalnızca `password = ...` yazmak ID üretimini bozabilir.
+fn ensure_engine_config_initialized(bin: &PathBuf) {
+    let Some(path) = engine_prefs_id_path() else {
+        let _ = engine_output(bin, &["--get-id"]);
+        return;
+    };
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    if text.contains("enc_id") || text.contains("key_pair") {
+        return;
+    }
+    let _ = engine_output(bin, &["--get-id"]);
+}
+
+/// `rustdesk --get-id` + prefs/log — yalnızca ≥9 haneli gerçek peer ID.
 #[tauri::command]
 fn rustdesk_get_id(app: tauri::AppHandle) -> Result<String, String> {
     let bin = resolve_rustdesk_bin(&app)?;
+    ensure_engine_config_initialized(&bin);
 
-    // 1) CLI stdout (gizli pencere)
-    if let Ok(output) = engine_output(&bin, &["--get-id"]) {
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        if let Some(id) = parse_peer_id_from_text(&stdout) {
+    for attempt in 0..5 {
+        if let Some(id) = read_peer_id_from_engine(&bin) {
             return Ok(id);
         }
-        // stderr’e düşme — Flutter gürültüsü sahte ID üretir
-    }
-
-    // 2) RustDesk.toml içindeki id
-    if let Some(id) = read_id_from_prefs() {
-        return Ok(id);
+        if attempt == 1 {
+            let _ = spawn_engine_server(&bin);
+        }
+        std::thread::sleep(Duration::from_millis(280));
     }
 
     Err(
         "Motor kayıtlı değil — 9+ haneli Deekx ID yok. --server çalışıyor ve sunucu ayarlı olmalı."
             .into(),
     )
+}
+
+fn dump_ci_id_if_requested(app: &tauri::AppHandle) {
+    let Ok(path) = std::env::var("DEEKX_CI_ID_FILE") else {
+        return;
+    };
+    if path.trim().is_empty() {
+        return;
+    }
+    let mut lines = Vec::new();
+    match std::env::current_exe() {
+        Ok(p) => lines.push(format!("current_exe={}", p.display())),
+        Err(e) => lines.push(format!("current_exe_err={e}")),
+    }
+    match app.path().resource_dir() {
+        Ok(p) => lines.push(format!("resource_dir={}", p.display())),
+        Err(e) => lines.push(format!("resource_dir_err={e}")),
+    }
+    match resolve_rustdesk_bin(app) {
+        Ok(bin) => {
+            lines.push(format!("bin={}", bin.display()));
+            match engine_output(&bin, &["--get-id"]) {
+                Ok(output) => {
+                    lines.push(format!(
+                        "stdout={:?}",
+                        String::from_utf8_lossy(&output.stdout)
+                    ));
+                    lines.push(format!(
+                        "stderr={:?}",
+                        String::from_utf8_lossy(&output.stderr)
+                    ));
+                    lines.push(format!("status={}", output.status));
+                }
+                Err(e) => lines.push(format!("engine_output_err={e}")),
+            }
+        }
+        Err(e) => lines.push(format!("resolve_err={e}")),
+    }
+    match rustdesk_get_id(app.clone()) {
+        Ok(id) => lines.push(format!("id={id}")),
+        Err(e) => lines.push(format!("get_id_err={e}")),
+    }
+    let _ = std::fs::write(path, lines.join("\n"));
 }
 
 fn sanitize_id_server_host(raw: &str) -> String {
@@ -591,6 +767,9 @@ fn spawn_engine_server(bin: &PathBuf) -> Result<(), String> {
     }
     let mut cmd = Command::new(bin);
     cmd.arg("--server");
+    if let Some(dir) = bin.parent() {
+        cmd.current_dir(dir);
+    }
     configure_engine_cmd(&mut cmd, true);
     cmd.spawn()
         .map_err(|e| format!("Deekx motor --server başlatılamadı ({}): {e}", bin.display()))?;
@@ -626,6 +805,9 @@ fn rustdesk_set_password(app: tauri::AppHandle, password: String) -> Result<(), 
     let password = password.trim().to_string();
     if password.len() < 4 {
         return Err("Parola en az 4 karakter olmalı".into());
+    }
+    if let Ok(bin) = resolve_rustdesk_bin(&app) {
+        ensure_engine_config_initialized(&bin);
     }
     let already = RUNTIME_PASSWORD
         .lock()
@@ -1289,7 +1471,7 @@ Get-CimInstance Win32_Process | ForEach-Object {
   $cl = [string]$_.CommandLine
   if ($cl -match '--connect|--play|--file-transfer|--view-camera|--port-forward|--terminal|--rdp') {
     $session += [uint32]$_.ProcessId
-  } elseif ($cl -match '--server|--cm|--get-id') {
+  } elseif ($cl -match '--server|--cm') {
     $hide += [uint32]$_.ProcessId
   }
 }

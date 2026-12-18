@@ -137,6 +137,51 @@ jobs:
           VITE_RUSTDESK_RELAY_SERVER: ${{ env.VITE_RUSTDESK_RELAY_SERVER }}
           VITE_RUSTDESK_PUB_KEY: ${{ env.VITE_RUSTDESK_PUB_KEY }}
 
+      - name: Verify installed host reads 9+ digit ID
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $setup = Get-ChildItem "src-tauri/target/release/bundle/nsis/*setup.exe" | Select-Object -First 1
+          if (-not $setup) { throw "NSIS setup yok" }
+          Start-Process -FilePath $setup.FullName -ArgumentList "/S" -Wait
+          $cands = @(
+            (Join-Path $env:LOCALAPPDATA "Deekx"),
+            (Join-Path $env:ProgramFiles "Deekx"),
+            (Join-Path ${env:ProgramFiles(x86)} "Deekx")
+          )
+          $inst = $cands | Where-Object { Test-Path (Join-Path $_ "deekx.exe") } | Select-Object -First 1
+          if (-not $inst) { throw "Deekx kurulumu bulunamadı" }
+          Write-Host "install_dir=$inst"
+          $eng = Join-Path $inst "resources\rustdesk\deekx-engine.exe"
+          if (-not (Test-Path $eng)) { throw "sidecar yok: $eng" }
+          Remove-Item -Recurse -Force (Join-Path $env:APPDATA "RustDesk") -ErrorAction SilentlyContinue
+          $dump = Join-Path $env:RUNNER_TEMP "deekx-ci-id.txt"
+          Remove-Item $dump -ErrorAction SilentlyContinue
+          $env:DEEKX_CI_ID_FILE = $dump
+          $app = Start-Process -FilePath (Join-Path $inst "deekx.exe") -PassThru
+          $deadline = (Get-Date).AddSeconds(45)
+          while (-not (Test-Path $dump) -and (Get-Date) -lt $deadline -and -not $app.HasExited) {
+            Start-Sleep -Seconds 1
+          }
+          if (-not (Test-Path $dump)) { throw "CI ID dump yazılmadı (host --get-id çalışmadı)" }
+          Write-Host "---- CI ID dump ----"
+          Get-Content $dump | ForEach-Object { Write-Host $_ }
+          $idLine = Select-String -Path $dump -Pattern '^id=(\d{9,12})$' | Select-Object -First 1
+          if (-not $idLine) { throw "Kurulu Deekx 9+ haneli ID okuyamadı" }
+          Write-Host ("verified_id={0}" -f $idLine.Matches[0].Groups[1].Value)
+          Start-Sleep -Seconds 12
+          Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'deekx|RustDesk|rustdesk' } | ForEach-Object {
+            Write-Host ("proc pid={0} name={1} cmd={2}" -f $_.ProcessId, $_.Name, $_.CommandLine)
+          }
+          $prefs2 = Join-Path $env:APPDATA "RustDesk\config\RustDesk2.toml"
+          if (Test-Path $prefs2) {
+            Write-Host "---- RustDesk2.toml ----"
+            Get-Content $prefs2 | ForEach-Object { Write-Host $_ }
+          } else {
+            Write-Host "WARN: frontend prefs henüz yok (WebView CI kısıtı olabilir)"
+          }
+          Get-Process | Where-Object { $_.Name -match 'deekx|RustDesk|rustdesk' } | Stop-Process -Force -ErrorAction SilentlyContinue
+
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
