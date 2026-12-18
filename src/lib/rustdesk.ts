@@ -4,6 +4,7 @@ import {
   RUSTDESK_ID_SERVER,
   RUSTDESK_IOS_STORE,
   RUSTDESK_PUB_KEY,
+  RUSTDESK_RELAY_SERVER,
   rustdeskDeployString,
 } from './config';
 import {
@@ -167,6 +168,9 @@ export async function ensureRustDeskEngine(): Promise<{ ok: boolean; error?: str
     const { invoke } = await import('@tauri-apps/api/core');
     await invoke('rustdesk_apply_config', {
       configString: rustdeskDeployString(),
+      host: RUSTDESK_ID_SERVER,
+      key: RUSTDESK_PUB_KEY,
+      relay: RUSTDESK_RELAY_SERVER || RUSTDESK_ID_SERVER,
     });
     return { ok: true };
   } catch (e) {
@@ -248,6 +252,9 @@ export async function openRustDeskConnection(
         args: launch.cliArgs,
         applyConfig: true,
         configString: rustdeskDeployString(),
+        host: RUSTDESK_ID_SERVER,
+        key: RUSTDESK_PUB_KEY,
+        relay: RUSTDESK_RELAY_SERVER || RUSTDESK_ID_SERVER,
       });
       return { ok: true, via: 'sidecar' };
     } catch (e) {

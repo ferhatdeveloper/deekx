@@ -259,24 +259,137 @@ fn rustdesk_set_password(app: tauri::AppHandle, password: String) -> Result<(), 
     Ok(())
 }
 
-/// Apply self-host config once (no GUI home window).
+/// Motor tercih dosyası (macOS: ~/Library/Preferences/com.carriez.RustDesk/).
+/// `--config` yönetici istediği için self-host ayarını doğrudan yazar.
+fn engine_prefs2_path() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        let home = std::env::var_os("HOME")?;
+        Some(
+            PathBuf::from(home)
+                .join("Library/Preferences/com.carriez.RustDesk/RustDesk2.toml"),
+        )
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let appdata = std::env::var_os("APPDATA")?;
+        Some(
+            PathBuf::from(appdata)
+                .join("RustDesk")
+                .join("config")
+                .join("RustDesk2.toml"),
+        )
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let home = std::env::var_os("HOME")?;
+        Some(
+            PathBuf::from(home)
+                .join(".config/rustdesk/RustDesk2.toml"),
+        )
+    }
+}
+
+fn replace_quoted_assignment(src: &str, key: &str, val: &str) -> Option<String> {
+    let prefix = format!("{key} = '");
+    let mut out = String::with_capacity(src.len() + val.len() + 16);
+    let mut found = false;
+    for line in src.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with(&prefix) && trimmed.ends_with('\'') {
+            out.push_str(&format!("{key} = '{val}'"));
+            out.push('\n');
+            found = true;
+        } else {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    if found {
+        Some(out)
+    } else {
+        None
+    }
+}
+
+fn upsert_toml_option(src: &str, key: &str, val: &str) -> String {
+    if let Some(replaced) = replace_quoted_assignment(src, key, val) {
+        return replaced;
+    }
+    let line = format!("{key} = '{val}'");
+    if let Some(idx) = src.find("[options]") {
+        let insert_at = idx + "[options]".len();
+        let mut out = String::with_capacity(src.len() + line.len() + 2);
+        out.push_str(&src[..insert_at]);
+        out.push('\n');
+        out.push_str(&line);
+        out.push_str(&src[insert_at..]);
+        return out;
+    }
+    format!("{src}\n[options]\n{line}\n")
+}
+
+/// Self-host ID/relay/key — prefs dosyasına yaz (rs-ny public sunucusunu ez).
+fn write_engine_server_prefs(host: &str, key: &str, relay: &str) -> Result<(), String> {
+    let host = host.trim();
+    let key = key.trim();
+    let relay = if relay.trim().is_empty() {
+        host
+    } else {
+        relay.trim()
+    };
+    if host.is_empty() || key.is_empty() {
+        return Err("Sunucu host/key boş".into());
+    }
+
+    let path = engine_prefs2_path().ok_or("Motor prefs yolu bulunamadı")?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("prefs dizin: {e}"))?;
+    }
+
+    let mut text = if path.is_file() {
+        std::fs::read_to_string(&path).unwrap_or_default()
+    } else {
+        String::new()
+    };
+
+    let rendezvous = format!("{host}:21116");
+    if let Some(replaced) = replace_quoted_assignment(&text, "rendezvous_server", &rendezvous) {
+        text = replaced;
+    } else {
+        text = format!("rendezvous_server = '{rendezvous}'\nnat_type = 1\nserial = 0\n\n{text}");
+    }
+
+    text = upsert_toml_option(&text, "custom-rendezvous-server", host);
+    text = upsert_toml_option(&text, "relay-server", relay);
+    text = upsert_toml_option(&text, "key", key);
+
+    std::fs::write(&path, text).map_err(|e| format!("prefs yazılamadı: {e}"))?;
+    Ok(())
+}
+
+/// Apply self-host config (prefs yaz; --config yönetici ister, yedek).
 #[tauri::command]
 fn rustdesk_apply_config(
     app: tauri::AppHandle,
     config_string: Option<String>,
+    host: Option<String>,
+    key: Option<String>,
+    relay: Option<String>,
 ) -> Result<(), String> {
-    let bin = resolve_rustdesk_bin(&app)?;
+    let host = host.unwrap_or_else(|| "id.exfinpdks.com".into());
+    let key = key.unwrap_or_else(|| {
+        "HROZ0LJA3iFUR7BfH3Yo5fDZWbJ0sUR4hjjVZT2GPW4=".into()
+    });
+    let relay = relay.unwrap_or_else(|| host.clone());
+
+    write_engine_server_prefs(&host, &key, &relay)?;
+
+    // Opsiyonel CLI — macOS'ta sık "administrative privileges" ile düşer; yok say.
     if let Some(cfg) = config_string.filter(|s| !s.is_empty()) {
         if !CONFIG_APPLIED.swap(true, Ordering::SeqCst) {
-            let status = Command::new(&bin)
-                .arg("--config")
-                .arg(&cfg)
-                .status()
-                .map_err(|e| format!("--config: {e}"))?;
-            if !status.success() {
-                CONFIG_APPLIED.store(false, Ordering::SeqCst);
-                return Err("Motor config uygulanamadı".into());
-            }
+            let bin = resolve_rustdesk_bin(&app)?;
+            let _ = Command::new(&bin).arg("--config").arg(&cfg).status();
         }
     }
     Ok(())
@@ -289,10 +402,19 @@ fn launch_rustdesk(
     args: Vec<String>,
     apply_config: Option<bool>,
     config_string: Option<String>,
+    host: Option<String>,
+    key: Option<String>,
+    relay: Option<String>,
 ) -> Result<(), String> {
     let bin = resolve_rustdesk_bin(&app)?;
 
     if apply_config.unwrap_or(true) {
+        let host = host.unwrap_or_else(|| "id.exfinpdks.com".into());
+        let key = key.unwrap_or_else(|| {
+            "HROZ0LJA3iFUR7BfH3Yo5fDZWbJ0sUR4hjjVZT2GPW4=".into()
+        });
+        let relay = relay.unwrap_or_else(|| host.clone());
+        let _ = write_engine_server_prefs(&host, &key, &relay);
         if let Some(cfg) = config_string.filter(|s| !s.is_empty()) {
             if !CONFIG_APPLIED.swap(true, Ordering::SeqCst) {
                 let _ = Command::new(&bin).arg("--config").arg(&cfg).status();
