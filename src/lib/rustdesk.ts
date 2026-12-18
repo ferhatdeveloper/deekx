@@ -181,6 +181,32 @@ export async function ensureRustDeskEngine(): Promise<{ ok: boolean; error?: str
 }
 
 /**
+ * Motoru hbbs’te çevrimiçi tut (--server). Boş GUI açılmaz.
+ * Karşı tarafın “ID bulunamadı” görmemesi için Deekx açıkken gerekli.
+ */
+export async function ensureEngineOnline(): Promise<{ ok: boolean; error?: string }> {
+  if (!isTauri()) return { ok: false, error: 'Masaüstü gerekli' };
+  try {
+    await ensureRustDeskEngine();
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('launch_rustdesk', {
+      args: ['--server'],
+      applyConfig: true,
+      configString: rustdeskDeployString(),
+      host: getRustDeskIdServer(),
+      key: getRustDeskPubKey(),
+      relay: getRustDeskRelayServer(),
+    });
+    return { ok: true };
+  } catch (e) {
+    return {
+      ok: false,
+      error: e instanceof Error ? e.message : 'Motor --server başlatılamadı',
+    };
+  }
+}
+
+/**
  * Deekx ID = sunucuya kayıtlı motor peer ID.
  * Parolayı motora yazar (sürekli erişim).
  */
@@ -193,6 +219,7 @@ export async function syncIdFromRustDeskEngine(): Promise<{
     return { ok: false, error: 'Motor yalnızca masaüstünde' };
   }
   await ensureRustDeskEngine();
+  const online = await ensureEngineOnline();
   const got = await fetchRustDeskId();
   if (!got.ok || !got.id) {
     return {
@@ -205,7 +232,10 @@ export async function syncIdFromRustDeskEngine(): Promise<{
   setLocalPassword(pw);
   const setPw = await setRustDeskPassword(pw);
   if (!setPw.ok) {
-    return { ok: true, id, error: setPw.error };
+    return { ok: true, id, error: setPw.error || online.error };
+  }
+  if (!online.ok) {
+    return { ok: true, id, error: online.error };
   }
   return { ok: true, id };
 }

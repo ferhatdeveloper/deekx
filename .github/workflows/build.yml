@@ -15,7 +15,10 @@ env:
   VITE_MERKEZ_API_BASE: https://api.retailex.app/merkez
   VITE_CRM_API_BASE: "off"
   VITE_RUSTDESK_ID_SERVER: id.exfinpdks.com
+  VITE_RUSTDESK_RELAY_SERVER: relay.exfinpdks.com
   VITE_RUSTDESK_PUB_KEY: HROZ0LJA3iFUR7BfH3Yo5fDZWbJ0sUR4hjjVZT2GPW4=
+  # Geçici: branded engine CI hazır olana kadar upstream Windows binary (AGPL)
+  DEEKX_ENGINE_FALLBACK_URL: https://github.com/rustdesk/rustdesk/releases/download/1.5.5/rustdesk-1.5.5-x86_64.exe
 
 jobs:
   web:
@@ -41,27 +44,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Optional Deekx Engine sidecar (deekx-engine.exe) → src-tauri/resources/rustdesk/
-      #
-      # Preferred source: workflow "Deekx Engine Build" (engine-build.yml) artifact
-      #   name: deekx-engine-windows  (contains deekx-engine.exe after a real upstream build)
-      # Host that file (GitHub Release asset, CDN, etc.) and set repo variable:
-      #   DEEKX_ENGINE_ARTIFACT = https://…/deekx-engine.exe
-      # Leave unset → step skipped; Tauri Windows build still succeeds without the sidecar.
-      #
-      # Manual: Actions → Deekx Engine Build → download deekx-engine-windows →
-      #   DEEKX_ENGINE_SRC=./deekx-engine.exe npm run package:windows
-      - name: Download deekx-engine sidecar (optional)
-        if: ${{ vars.DEEKX_ENGINE_ARTIFACT != '' }}
+      # Deekx Engine sidecar (deekx-engine.exe) → src-tauri/resources/rustdesk/
+      # 1) Repo variable DEEKX_ENGINE_ARTIFACT (markalı CI artifact URL) — tercih
+      # 2) Yoksa upstream RustDesk Windows x64 (AGPL) — bağlantı çalışsın diye geçici
+      - name: Download deekx-engine sidecar
         shell: bash
         env:
           DEEKX_ENGINE_ARTIFACT: ${{ vars.DEEKX_ENGINE_ARTIFACT }}
+          DEEKX_ENGINE_FALLBACK_URL: ${{ env.DEEKX_ENGINE_FALLBACK_URL }}
         run: |
+          set -euo pipefail
           mkdir -p src-tauri/resources/rustdesk
-          curl -fsSL "$DEEKX_ENGINE_ARTIFACT" -o src-tauri/resources/rustdesk/deekx-engine.exe
-          # Compatibility alias for current resolver (rustdesk.exe)
+          URL="${DEEKX_ENGINE_ARTIFACT:-}"
+          if [[ -z "$URL" ]]; then
+            URL="$DEEKX_ENGINE_FALLBACK_URL"
+            echo "WARN: DEEKX_ENGINE_ARTIFACT yok — fallback: $URL"
+          else
+            echo "Using DEEKX_ENGINE_ARTIFACT"
+          fi
+          curl -fsSL "$URL" -o src-tauri/resources/rustdesk/deekx-engine.exe
           cp -f src-tauri/resources/rustdesk/deekx-engine.exe src-tauri/resources/rustdesk/rustdesk.exe
           ls -la src-tauri/resources/rustdesk/
+          test -s src-tauri/resources/rustdesk/deekx-engine.exe
 
       - uses: actions/setup-node@v4
         with:
@@ -85,6 +89,7 @@ jobs:
           VITE_MERKEZ_API_BASE: ${{ env.VITE_MERKEZ_API_BASE }}
           VITE_CRM_API_BASE: ${{ env.VITE_CRM_API_BASE }}
           VITE_RUSTDESK_ID_SERVER: ${{ env.VITE_RUSTDESK_ID_SERVER }}
+          VITE_RUSTDESK_RELAY_SERVER: ${{ env.VITE_RUSTDESK_RELAY_SERVER }}
           VITE_RUSTDESK_PUB_KEY: ${{ env.VITE_RUSTDESK_PUB_KEY }}
 
       - name: Upload Windows artifacts

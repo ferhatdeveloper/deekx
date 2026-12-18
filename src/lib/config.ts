@@ -14,7 +14,8 @@ export const RUSTDESK_PUB_KEY_DEFAULT =
   'HROZ0LJA3iFUR7BfH3Yo5fDZWbJ0sUR4hjjVZT2GPW4=';
 
 export const RUSTDESK_RELAY_SERVER_DEFAULT =
-  (import.meta.env.VITE_RUSTDESK_RELAY_SERVER as string | undefined) || '';
+  (import.meta.env.VITE_RUSTDESK_RELAY_SERVER as string | undefined) ||
+  'relay.exfinpdks.com';
 
 export const RUSTDESK_API_SERVER_DEFAULT =
   (import.meta.env.VITE_RUSTDESK_API_SERVER as string | undefined) || '';
@@ -119,7 +120,7 @@ export function hasRustDeskServerOverride(): boolean {
 }
 
 export const APP_NAME = 'Deekx';
-export const APP_VERSION = '0.1.1';
+export const APP_VERSION = '0.1.2';
 export const ONLINE_LIMIT = 1000;
 
 export const RUSTDESK_ANDROID_STORE =

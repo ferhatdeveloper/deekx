@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
   formatSessionId,
-  getOrCreateLocalId,
   getOrCreateLocalPassword,
   newRequestId,
   publishIncoming,
@@ -43,7 +42,7 @@ export function ConnectionHub({
   prefillRemoteId,
   displayName,
 }: Props) {
-  const [myId, setMyId] = useState(() => getOrCreateLocalId());
+  const [myId, setMyId] = useState('');
   const [myPass, setMyPass] = useState(() => getOrCreateLocalPassword());
   const [peerId, setPeerId] = useState(() => prefillRemoteId || '');
   const [peerPass, setPeerPass] = useState('');
@@ -67,15 +66,21 @@ export function ConnectionHub({
         if (!silent) {
           onToast(
             r.error
-              ? `ID senkron · parola motora yazılamadı: ${r.error}`
-              : 'Deekx ID motor ile senkron'
+              ? `ID senkron · uyarı: ${r.error}`
+              : 'Deekx ID motor ile senkron (sunucuda çevrimiçi)'
           );
         }
         return;
       }
-      setMyId(getOrCreateLocalId());
+      // Sahte yerel ID GÖSTERME — hbbs’te yok, “ID bulunamadı” üretir
+      setMyId('');
       setMyPass(getOrCreateLocalPassword());
-      if (!silent) onToast(r.error || 'Motor ID alınamadı — yerel ID kullanılıyor');
+      if (!silent) {
+        onToast(
+          r.error ||
+            'Motor yok / ID alınamadı. deekx-engine kurulu ve sunucuya kayıtlı olmalı.'
+        );
+      }
     } finally {
       setEngineSyncing(false);
     }
