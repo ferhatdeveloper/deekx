@@ -526,7 +526,8 @@ fn macos_cm_pids_exist() -> bool {
                 ll.contains("--cm")
                     && (ll.contains("rustdesk")
                         || ll.contains("deekx")
-                        || ll.contains("deekxengine"))
+                        || ll.contains("deekxengine")
+                        || ll.contains("deekx-engine"))
             })
         }
         Err(_) => false,

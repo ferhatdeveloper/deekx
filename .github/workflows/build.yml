@@ -107,6 +107,10 @@ jobs:
           $dest = Join-Path $env:GITHUB_WORKSPACE "src-tauri/resources/rustdesk"
           $ico = Join-Path $env:GITHUB_WORKSPACE "src-tauri/icons/icon.ico"
           & (Join-Path $env:GITHUB_WORKSPACE "scripts/brand-windows-engine.ps1") -EngineDir $dest -IconPath $ico
+          $engine = Join-Path $dest "deekx-engine.exe"
+          $info = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($engine)
+          Write-Host ("UAC kimliği FileDescription={0} ProductName={1}" -f $info.FileDescription, $info.ProductName)
+          if ($info.FileDescription -ne "Deekx") { throw "UAC FileDescription Deekx değil: $($info.FileDescription)" }
 
       - uses: actions/setup-node@v4
         with:

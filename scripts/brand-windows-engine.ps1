@@ -43,6 +43,7 @@ function Brand-Exe([string]$exe) {
     "FileDescription"  = "Deekx"
     "ProductName"      = "Deekx"
     "CompanyName"      = "Deekx"
+    "Comments"         = "Deekx"
     "InternalName"     = "Deekx"
     "OriginalFilename" = [IO.Path]::GetFileName($exe)
     "LegalCopyright"   = "Deekx"

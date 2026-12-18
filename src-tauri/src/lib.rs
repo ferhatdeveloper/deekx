@@ -40,7 +40,8 @@ pub fn run() {
             engine_cm::engine_cm_disconnect,
             engine_cm::engine_cm_toggle_permission,
         ])
-        .setup(|_app| {
+        .setup(|app| {
+            brand_macos_engine_best_effort(app.handle());
             engine_cm::start_watcher();
             start_engine_window_guard();
             Ok(())
@@ -165,9 +166,9 @@ fn mac_app_candidates() -> Vec<PathBuf> {
     // Başsız motor (LSUIElement) — Deekx host yalnızca CLI ile çağırır; ana ekran yok.
     if let Some(h) = home.as_ref() {
         let support = h.join("Library/Application Support/com.deekx.desktop/engine");
-        out.push(support.join("DeekxEngine.app/Contents/MacOS/RustDesk"));
-        out.push(support.join("DeekxEngine.app/Contents/MacOS/Deekx"));
         out.push(support.join("DeekxEngine.app/Contents/MacOS/deekx-engine"));
+        out.push(support.join("DeekxEngine.app/Contents/MacOS/Deekx"));
+        out.push(support.join("DeekxEngine.app/Contents/MacOS/RustDesk"));
         // Kaynaklar altında sarmalayıcı script
         out.push(
             h.join("Library/Application Support/com.deekx.desktop/engine/deekx-engine"),
@@ -179,6 +180,8 @@ fn mac_app_candidates() -> Vec<PathBuf> {
     ];
     for base in bases.into_iter().flatten() {
         // Yalnızca Deekx motor paketleri — sistem RustDesk.app ana UI açar, kullanma.
+        out.push(base.join("DeekxEngine.app/Contents/MacOS/deekx-engine"));
+        out.push(base.join("DeekxEngine.app/Contents/MacOS/Deekx"));
         out.push(base.join("DeekxEngine.app/Contents/MacOS/RustDesk"));
         out.push(base.join("Deekx Engine.app/Contents/MacOS/deekx-engine"));
     }
@@ -404,9 +407,10 @@ fn write_engine_permanent_password(password: &str) -> Result<bool, String> {
         String::new()
     };
     let current = read_toml_quoted(&text, "password").unwrap_or_default();
+    let salt = read_toml_quoted(&text, "salt").unwrap_or_default();
     let stamp_path = path.with_file_name("deekx-password.stamp");
-    let stamp = std::fs::read_to_string(&stamp_path).unwrap_or_default();
-    if current == password || (!current.is_empty() && stamp.trim() == password) {
+    // Damga tek başına yetmez: --server toml'u hash'leyip eski parolayı geri yazabiliyordu.
+    if engine_password_storage_matches(&current, &salt, password) {
         let _ = std::fs::write(&stamp_path, password);
         return Ok(false);
     }
@@ -414,6 +418,47 @@ fn write_engine_permanent_password(password: &str) -> Result<bool, String> {
     std::fs::write(&path, text).map_err(|e| format!("parola yazılamadı: {e}"))?;
     let _ = std::fs::write(&stamp_path, password);
     Ok(true)
+}
+
+fn engine_password_storage_matches(storage: &str, salt: &str, plain: &str) -> bool {
+    if storage.is_empty() || plain.is_empty() {
+        return false;
+    }
+    if storage == plain {
+        return true;
+    }
+    if let Some(h1) = decode_permanent_password_h1(storage) {
+        if salt.is_empty() {
+            return false;
+        }
+        return compute_permanent_password_h1(plain, salt) == h1;
+    }
+    false
+}
+
+fn compute_permanent_password_h1(password: &str, salt: &str) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(password.as_bytes());
+    hasher.update(salt.as_bytes());
+    let out = hasher.finalize();
+    let mut h1 = [0u8; 32];
+    h1.copy_from_slice(&out);
+    h1
+}
+
+fn decode_permanent_password_h1(storage: &str) -> Option<[u8; 32]> {
+    use base64::Engine;
+    let encoded = storage.strip_prefix("00")?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded.as_bytes())
+        .ok()?;
+    if bytes.len() != 32 {
+        return None;
+    }
+    let mut h1 = [0u8; 32];
+    h1.copy_from_slice(&bytes);
+    Some(h1)
 }
 
 fn engine_server_running() -> bool {
@@ -535,14 +580,14 @@ fn apply_password_runtime_options() {
 #[tauri::command]
 fn rustdesk_set_password(app: tauri::AppHandle, password: String) -> Result<(), String> {
     let password = password.trim().to_string();
-    let _changed = write_engine_permanent_password(&password)?;
+    let changed = write_engine_permanent_password(&password)?;
     apply_password_runtime_options();
     let already = RUNTIME_PASSWORD
         .lock()
         .map(|g| g.as_str() == password)
         .unwrap_or(false);
     // Çalışan --server toml’u yeniden okumaz. İlk senkron / parola değişiminde yenile.
-    if engine_server_running() && !already {
+    if engine_server_running() && (changed || !already) {
         let bin = resolve_rustdesk_bin(&app)?;
         stop_engine_server();
         spawn_engine_server(&bin)?;
@@ -741,13 +786,13 @@ fn start_engine_window_guard() {
         .name("deekx-engine-win".into())
         .spawn(|| loop {
             hide_engine_ui_windows_best_effort();
-            std::thread::sleep(Duration::from_millis(900));
+            std::thread::sleep(Duration::from_millis(1800));
         })
         .ok();
 }
 
 /// Motor süreçlerini görev çubuğundan düşür; ana ekran flaşını gizle.
-/// --connect oturum penceresi görünür kalır ama başlık/ikon Deekx olur.
+/// --connect oturum penceresi görünür kalır ama başlık Deekx olur.
 /// CM onay penceresi engine_cm izleyicisinde Deekx UI ile değiştirilir.
 fn hide_engine_ui_windows_best_effort() {
     #[cfg(windows)]
@@ -762,39 +807,39 @@ public class DeekxHideEngine {
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
   [DllImport("user32.dll")] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] public static extern bool SetWindowText(IntPtr h, string t);
-  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int n);
   [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr h, int n, int v);
-  public static uint[] Pids = new uint[0];
+  public static uint[] HidePids = new uint[0];
+  public static uint[] SessionPids = new uint[0];
   const int GWL_EXSTYLE = -20;
   const int WS_EX_APPWINDOW = 0x40000;
   const int WS_EX_TOOLWINDOW = 0x80;
-  static bool IsEngine(uint pid) {
-    for (int i = 0; i < Pids.Length; i++) if (Pids[i] == pid) return true;
+  static bool Has(uint[] arr, uint pid) {
+    if (arr == null) return false;
+    for (int i = 0; i < arr.Length; i++) if (arr[i] == pid) return true;
     return false;
   }
   public static void Run() {
     EnumWindows((h, l) => {
       uint pid;
       GetWindowThreadProcessId(h, out pid);
-      if (!IsEngine(pid)) return true;
+      bool hide = Has(HidePids, pid);
+      bool session = Has(SessionPids, pid);
+      if (!hide && !session) return true;
       var sb = new StringBuilder(512);
       GetWindowText(h, sb, 512);
       var t = sb.ToString();
-      if (t == "Deekx") return true;
-      bool home = t == "RustDesk" || t.StartsWith("RustDesk ") || t == "Deekx Engine" || t.StartsWith("Deekx Engine") || t.IndexOf("RustDesk") >= 0 && t.IndexOf("Remote Desktop") < 0 && t.IndexOf(" - ") < 0;
-      bool session = t.IndexOf("Remote Desktop") >= 0 || t.IndexOf("RustDesk") >= 0;
-      if (home && !session) {
+      if (hide) {
         ShowWindow(h, 0);
-      }
-      int ex = GetWindowLong(h, GWL_EXSTYLE);
-      if (home && !session) {
+        int ex = GetWindowLong(h, GWL_EXSTYLE);
         SetWindowLong(h, GWL_EXSTYLE, (ex | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW);
       }
       if (!string.IsNullOrEmpty(t) && t.IndexOf("RustDesk") >= 0) {
         SetWindowText(h, t.Replace("RustDesk", "Deekx"));
+      } else if (session && (string.IsNullOrEmpty(t) || t == "RustDesk" || t == "Deekx Engine")) {
+        SetWindowText(h, "Deekx");
       }
       return true;
     }, IntPtr.Zero);
@@ -802,12 +847,20 @@ public class DeekxHideEngine {
 }
 '@
 try { Add-Type -TypeDefinition $code -ErrorAction SilentlyContinue } catch {}
-$pids = @()
+$hide = @()
+$session = @()
 Get-CimInstance Win32_Process | ForEach-Object {
-  if ($_.Name -match 'deekx-engine|rustdesk|RustDesk') { $pids += [uint32]$_.ProcessId }
+  if ($_.Name -notmatch 'deekx-engine|rustdesk|RustDesk') { return }
+  $cl = [string]$_.CommandLine
+  if ($cl -match '--connect|--play|--file-transfer|--view-camera|--port-forward|--terminal|--rdp') {
+    $session += [uint32]$_.ProcessId
+  } else {
+    $hide += [uint32]$_.ProcessId
+  }
 }
 try {
-  [DeekxHideEngine]::Pids = [uint32[]]$pids
+  [DeekxHideEngine]::HidePids = [uint32[]]$hide
+  [DeekxHideEngine]::SessionPids = [uint32[]]$session
   [DeekxHideEngine]::Run()
 } catch {}
 "#;
@@ -823,4 +876,130 @@ try {
         configure_engine_cmd(&mut cmd, true);
         let _ = cmd.status();
     }
+    #[cfg(target_os = "macos")]
+    {
+        hide_macos_engine_home_windows();
+    }
+}
+
+fn brand_macos_engine_best_effort(app: &tauri::AppHandle) {
+    #[cfg(target_os = "macos")]
+    {
+        let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+            return;
+        };
+        let app_dir = home.join("Library/Application Support/com.deekx.desktop/engine/DeekxEngine.app");
+        let macos = app_dir.join("Contents/MacOS");
+        let rustdesk_bin = macos.join("RustDesk");
+        let deekx_bin = macos.join("deekx-engine");
+        if rustdesk_bin.is_file() {
+            let _ = std::fs::copy(&rustdesk_bin, &deekx_bin);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&deekx_bin, std::fs::Permissions::from_mode(0o755));
+            }
+        }
+        let plist = app_dir.join("Contents/Info.plist");
+        if plist.is_file() {
+            let _ = Command::new("plutil")
+                .args(["-replace", "CFBundleDisplayName", "-string", "Deekx"])
+                .arg(&plist)
+                .status();
+            let _ = Command::new("plutil")
+                .args(["-replace", "CFBundleName", "-string", "Deekx"])
+                .arg(&plist)
+                .status();
+            if deekx_bin.is_file() {
+                let _ = Command::new("plutil")
+                    .args(["-replace", "CFBundleExecutable", "-string", "deekx-engine"])
+                    .arg(&plist)
+                    .status();
+            }
+            let _ = Command::new("plutil")
+                .args(["-replace", "LSUIElement", "-bool", "YES"])
+                .arg(&plist)
+                .status();
+        }
+        if let Some(icns) = deekx_icns_path(app) {
+            let dest = app_dir.join("Contents/Resources/AppIcon.icns");
+            if dest.parent().map(|p| p.is_dir()).unwrap_or(false) {
+                let _ = std::fs::copy(icns, dest);
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+    }
+}
+
+fn deekx_icns_path(app: &tauri::AppHandle) -> Option<PathBuf> {
+    let mut cands = Vec::new();
+    if let Ok(res) = app.path().resource_dir() {
+        cands.push(res.join("icon.icns"));
+        cands.push(res.join("icons/icon.icns"));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            cands.push(dir.join("../Resources/icon.icns"));
+            cands.push(dir.join("icon.icns"));
+        }
+    }
+    cands.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("icons/icon.icns"));
+    cands.into_iter().find(|p| p.is_file())
+}
+
+#[cfg(target_os = "macos")]
+fn hide_macos_engine_home_windows() {
+    let out = Command::new("pgrep").args(["-lf", "DeekxEngine.app"]).output();
+    let Ok(out) = out else { return };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut pids: Vec<u32> = Vec::new();
+    for line in text.lines() {
+        let session = line.contains("--connect")
+            || line.contains("--file-transfer")
+            || line.contains("--view-camera")
+            || line.contains("--port-forward")
+            || line.contains("--terminal")
+            || line.contains("--rdp");
+        if session {
+            continue;
+        }
+        if !(line.contains("--server") || line.contains("--cm")) {
+            continue;
+        }
+        if let Some(pid) = line.split_whitespace().next().and_then(|s| s.parse::<u32>().ok()) {
+            pids.push(pid);
+        }
+    }
+    if pids.is_empty() {
+        return;
+    }
+    let pid_list = pids
+        .iter()
+        .map(|p| p.to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let script = format!(
+        r#"
+tell application "System Events"
+  repeat with pid in {{{pid_list}}}
+    try
+      tell (first process whose unix id is pid)
+        repeat with w in windows
+          try
+            set visible of w to false
+          end try
+          try
+            set position of w to {{-2400, -2400}}
+          end try
+        end repeat
+      end tell
+    end try
+  end repeat
+end tell
+"#
+    );
+    let _ = Command::new("osascript").args(["-e", &script]).status();
 }

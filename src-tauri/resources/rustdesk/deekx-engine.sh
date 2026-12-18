@@ -3,9 +3,9 @@
 set -euo pipefail
 DEFAULT_APP="${HOME}/Library/Application Support/com.deekx.desktop/engine/DeekxEngine.app"
 APP="${DEEKX_ENGINE_APP:-$DEFAULT_APP}"
-BIN="$APP/Contents/MacOS/RustDesk"
+BIN="$APP/Contents/MacOS/deekx-engine"
 [[ -x "$BIN" ]] || BIN="$APP/Contents/MacOS/Deekx"
-[[ -x "$BIN" ]] || BIN="$APP/Contents/MacOS/deekx-engine"
+[[ -x "$BIN" ]] || BIN="$APP/Contents/MacOS/RustDesk"
 if [[ ! -x "$BIN" ]]; then
   echo "Deekx Engine bulunamadı: $APP" >&2
   exit 1
