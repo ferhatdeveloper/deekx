@@ -7,6 +7,7 @@ on:
     paths:
       - ".github/workflows/windows-id-diag.yml"
       - "scripts/windows-id-diag.ps1"
+      - "scripts/win-gui-get-id.rs"
 
 permissions:
   contents: read
@@ -50,3 +51,64 @@ jobs:
         shell: pwsh
         run: |
           & (Join-Path $env:GITHUB_WORKSPACE "scripts/windows-id-diag.ps1") -EngineDir (Join-Path $env:GITHUB_WORKSPACE "diag-engine")
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: GUI-parent --get-id (Deekx.exe gibi konsolsuz)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $src = Join-Path $env:GITHUB_WORKSPACE "scripts/win-gui-get-id.rs"
+          $exe = Join-Path $env:RUNNER_TEMP "win-gui-get-id.exe"
+          rustc $src -O -o $exe
+          $engine = Join-Path $env:GITHUB_WORKSPACE "diag-engine\deekx-engine.exe"
+          $out = Join-Path $env:RUNNER_TEMP "gui-get-id.txt"
+          $p = Start-Process -FilePath $exe -ArgumentList @($engine, $out) -Wait -PassThru -NoNewWindow
+          Write-Host ("gui_helper_exit={0}" -f $p.ExitCode)
+          if (-not (Test-Path $out)) { throw "GUI parent sonuç dosyası yok" }
+          Get-Content $out | ForEach-Object { Write-Host $_ }
+
+      - name: Mimic Deekx prefs write then --get-id
+        shell: pwsh
+        run: |
+          $cfg = Join-Path $env:APPDATA "RustDesk\config"
+          New-Item -ItemType Directory -Force -Path $cfg | Out-Null
+          @"
+          rendezvous_server = 'id.exfinpdks.com:21116'
+          nat_type = 1
+          serial = 0
+
+          [options]
+          custom-rendezvous-server = 'id.exfinpdks.com'
+          relay-server = 'relay.exfinpdks.com'
+          key = 'HROZ0LJA3iFUR7BfH3Yo5fDZWbJ0sUR4hjjVZT2GPW4='
+          "@ | Set-Content -Encoding ascii (Join-Path $cfg "RustDesk2.toml")
+          $idToml = Join-Path $cfg "RustDesk.toml"
+          if (Test-Path $idToml) {
+            $t = Get-Content $idToml -Raw
+            if ($t -match "(?m)^password = ") {
+              $t = $t -replace "(?m)^password = .*", "password = '482917'"
+            } else {
+              $t = $t + "`npassword = '482917'`n"
+            }
+            Set-Content -Encoding ascii $idToml $t
+          } else {
+            Set-Content -Encoding ascii $idToml "password = '482917'`n"
+          }
+          Write-Host "---- toml after Deekx-like write ----"
+          Get-Content $idToml | Select-String -Pattern '^(id|enc_id|password|salt) '
+          $engine = Join-Path $env:GITHUB_WORKSPACE "diag-engine\deekx-engine.exe"
+          $psi = New-Object System.Diagnostics.ProcessStartInfo
+          $psi.FileName = $engine
+          $psi.Arguments = "--get-id"
+          $psi.WorkingDirectory = $env:TEMP
+          $psi.RedirectStandardOutput = $true
+          $psi.RedirectStandardError = $true
+          $psi.UseShellExecute = $false
+          $psi.CreateNoWindow = $true
+          $p = [Diagnostics.Process]::Start($psi)
+          [void]$p.WaitForExit(15000)
+          Write-Host ("after_prefs stdout=[{0}] exit={1}" -f $p.StandardOutput.ReadToEnd().Trim(), $p.ExitCode)
+          Write-Host "---- toml after --get-id ----"
+          Get-Content $idToml | Select-String -Pattern '^(id|enc_id|password|salt) '
