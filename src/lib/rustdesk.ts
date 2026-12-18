@@ -310,6 +310,10 @@ export async function openRustDeskConnection(
   if (isTauri()) {
     try {
       const { invoke } = await import('@tauri-apps/api/core');
+      await invoke('prepare_outgoing_session', {
+        peerId: id,
+        viewOnly: mode === 'view',
+      });
       await invoke('launch_rustdesk', {
         args: launch.cliArgs,
         applyConfig: true,

@@ -35,6 +35,8 @@ pub fn run() {
             lan_discovery::lan_discovery_start,
             lan_discovery::lan_discovery_stop,
             lan_discovery::lan_discovery_peers,
+            prepare_outgoing_session,
+            macos_control_permission_hint,
             engine_cm::engine_cm_status,
             engine_cm::engine_cm_accept,
             engine_cm::engine_cm_reject,
@@ -593,6 +595,7 @@ fn apply_password_runtime_options() {
         // Deekx’te görünen şifre “yanlış” sayılır.
         text = upsert_toml_option(&text, "approve-mode", "password-click");
         text = upsert_toml_option(&text, "verification-method", "use-permanent-password");
+        text = apply_full_control_options(text);
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
@@ -619,8 +622,9 @@ fn rustdesk_set_password(app: tauri::AppHandle, password: String) -> Result<(), 
         already && engine_password_storage_opaque(&current) && stamp.trim() == password;
     let need_write = !matches && !keep_opaque;
     let running = engine_server_running();
-    // İlk senkron: leftover --server eski parolayı bellekte tutuyor olabilir.
-    let need_restart = running && (!already || need_write);
+    let control_ready = host_full_control_on_disk();
+    // İlk senkron: leftover --server eski parolayı / izleme-only izinleri bellekte tutuyor olabilir.
+    let need_restart = running && (!already || need_write || !control_ready);
 
     if need_restart {
         stop_engine_server();
@@ -748,9 +752,90 @@ fn write_engine_server_prefs(host: &str, key: &str, relay: &str) -> Result<(), S
     // Parola doğruysa ekstra tık yok; parola yoksa Deekx onay UI gösterir.
     text = upsert_toml_option(&text, "approve-mode", "password-click");
     text = upsert_toml_option(&text, "verification-method", "use-permanent-password");
+    text = apply_full_control_options(text);
 
     std::fs::write(&path, text).map_err(|e| format!("prefs yazılamadı: {e}"))?;
     Ok(())
+}
+
+/// Gelen bağlantıda izleme-only olmasın: klavye/fare, pano, dosya, ses açık.
+fn apply_full_control_options(mut text: String) -> String {
+    text = upsert_toml_option(&text, "access-mode", "full");
+    text = upsert_toml_option(&text, "enable-keyboard", "Y");
+    text = upsert_toml_option(&text, "enable-clipboard", "Y");
+    text = upsert_toml_option(&text, "enable-file-transfer", "Y");
+    text = upsert_toml_option(&text, "enable-audio", "Y");
+    text = upsert_toml_option(&text, "enable-tunnel", "Y");
+    text = upsert_toml_option(&text, "enable-remote-restart", "Y");
+    text = upsert_toml_option(&text, "enable-record-session", "Y");
+    text = upsert_toml_option(&text, "view-only", "N");
+    text
+}
+
+fn host_full_control_on_disk() -> bool {
+    let Some(path) = engine_prefs2_path() else {
+        return false;
+    };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    text.contains("access-mode = 'full'")
+        && text.contains("enable-keyboard = 'Y'")
+        && text.contains("view-only = 'N'")
+}
+
+fn engine_peers_dir() -> Option<PathBuf> {
+    engine_prefs_id_path().and_then(|p| p.parent().map(|d| d.join("peers")))
+}
+
+fn upsert_peer_bool(text: &str, key: &str, value: bool) -> String {
+    let line = format!("{key} = {value}");
+    let mut out = String::new();
+    let mut found = false;
+    for raw in text.lines() {
+        let trimmed = raw.trim_start();
+        if trimmed.starts_with(&format!("{key} ")) || trimmed.starts_with(&format!("{key}=")) {
+            out.push_str(&line);
+            out.push('\n');
+            found = true;
+        } else {
+            out.push_str(raw);
+            out.push('\n');
+        }
+    }
+    if !found {
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(&line);
+        out.push('\n');
+    }
+    out
+}
+
+/// Giden kontrol oturumu view-only kalmasın. İzle modu ayrıca view_only açar.
+fn write_peer_view_only(peer_id: &str, view_only: bool) {
+    let id: String = peer_id.chars().filter(|c| c.is_ascii_digit()).collect();
+    if id.len() < 9 {
+        return;
+    }
+    let Some(dir) = engine_peers_dir() else {
+        return;
+    };
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join(format!("{id}.toml"));
+    let mut text = if path.is_file() {
+        std::fs::read_to_string(&path).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    text = upsert_peer_bool(&text, "view_only", view_only);
+    if !view_only {
+        text = upsert_peer_bool(&text, "disable_clipboard", false);
+        text = upsert_peer_bool(&text, "disable_audio", false);
+        text = upsert_peer_bool(&text, "enable-file-copy-paste", true);
+    }
+    let _ = std::fs::write(path, text);
 }
 
 /// Apply self-host config — yalnızca prefs dosyası.
@@ -854,6 +939,39 @@ fn launch_rustdesk(
 fn focus_engine_session() -> Result<(), String> {
     raise_engine_session_windows();
     Ok(())
+}
+
+#[tauri::command]
+fn prepare_outgoing_session(peer_id: String, view_only: bool) -> Result<(), String> {
+    write_peer_view_only(&peer_id, view_only);
+    apply_password_runtime_options();
+    Ok(())
+}
+
+/// Mac denetleyicide Accessibility yoksa görüntü gelir, fare/klavye gitmez.
+#[tauri::command]
+fn macos_control_permission_hint() -> String {
+    #[cfg(target_os = "macos")]
+    {
+        let trusted = Command::new("osascript")
+            .args([
+                "-e",
+                "tell application \"System Events\" to get UI elements enabled",
+            ])
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains("true"))
+            .unwrap_or(false);
+        if trusted {
+            String::new()
+        } else {
+            "Mac Erişilebilirlik izni kapalı — görüntü gelir, fare/klavye/sağ tık gitmez. Sistem Ayarları → Gizlilik → Erişilebilirlik: Deekx ve Deekx Session.".into()
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        String::new()
+    }
 }
 
 fn start_engine_window_guard() {

@@ -400,6 +400,13 @@ export default function App() {
       setToast(launched.error || 'Uzak masaüstü açılamadı');
       return;
     }
+    let controlHint = '';
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      controlHint = await invoke<string>('macos_control_permission_hint');
+    } catch {
+      /* izin ipucu yoksa oturum yine açılır */
+    }
 
     const guest = !isCrmLoggedIn();
     if (guest) {
@@ -408,10 +415,10 @@ export default function App() {
         setToast('Loginsiz süre doldu (3 dk) — bağlantı sonlandı. Firma girişi ile sınırsız.');
         setShell('connect');
       });
-      setToast(`Oturum açıldı → ${id} · loginsiz 3 dk`);
+      setToast(controlHint || `Oturum açıldı → ${id} · loginsiz 3 dk`);
     } else {
       stopGuestSession(false);
-      setToast(password ? `${mode} → ${id}` : `Oturum açıldı (${mode}) → ${id}`);
+      setToast(controlHint || (password ? `${mode} → ${id}` : `Oturum açıldı (${mode}) → ${id}`));
     }
 
     if (getAutoRecordPref()) {
