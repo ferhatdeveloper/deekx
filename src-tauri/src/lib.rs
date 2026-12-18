@@ -1,3 +1,4 @@
+mod engine_cm;
 mod lan_discovery;
 
 use std::collections::HashMap;
@@ -13,6 +14,7 @@ const MIN_PEER_ID_LEN: usize = 9;
 const MAX_PEER_ID_LEN: usize = 12;
 
 static SERVER_SPAWNED: AtomicBool = AtomicBool::new(false);
+static RUNTIME_PASSWORD: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -32,7 +34,17 @@ pub fn run() {
             lan_discovery::lan_discovery_start,
             lan_discovery::lan_discovery_stop,
             lan_discovery::lan_discovery_peers,
+            engine_cm::engine_cm_status,
+            engine_cm::engine_cm_accept,
+            engine_cm::engine_cm_reject,
+            engine_cm::engine_cm_disconnect,
+            engine_cm::engine_cm_toggle_permission,
         ])
+        .setup(|_app| {
+            engine_cm::start_watcher();
+            start_engine_window_guard();
+            Ok(())
+        })
         .run(tauri::generate_context!())
         .expect("Deekx başlatılamadı");
 }
@@ -500,23 +512,43 @@ fn spawn_engine_server(bin: &PathBuf) -> Result<(), String> {
     Ok(())
 }
 
+fn apply_password_runtime_options() {
+    if let Some(path) = engine_prefs2_path() {
+        let mut text = if path.is_file() {
+            std::fs::read_to_string(&path).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        // UI parolası = kalıcı motor parolası. Geçici (OTP) parola kapalı — aksi halde
+        // Deekx’te görünen şifre “yanlış” sayılır.
+        text = upsert_toml_option(&text, "approve-mode", "password-click");
+        text = upsert_toml_option(&text, "verification-method", "use-permanent-password");
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(&path, text);
+    }
+}
+
 /// Kalıcı (unattended) parola — prefs dosyasına yaz (CLI --password kurulum ister).
+/// `--server` toml’u bellekte tutar; yazımdan sonra süreç yeniden başlar.
 #[tauri::command]
 fn rustdesk_set_password(app: tauri::AppHandle, password: String) -> Result<(), String> {
-    let changed = write_engine_permanent_password(&password)?;
-    if let Some(path) = engine_prefs2_path() {
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            let mut next = text;
-            // Parola varsa tık onayı zorunlu değil; parola yoksa CM onaylayabilir.
-            next = upsert_toml_option(&next, "approve-mode", "password-click");
-            next = upsert_toml_option(&next, "verification-method", "use-both-passwords");
-            let _ = std::fs::write(&path, next);
-        }
-    }
-    if changed {
+    let password = password.trim().to_string();
+    let _changed = write_engine_permanent_password(&password)?;
+    apply_password_runtime_options();
+    let already = RUNTIME_PASSWORD
+        .lock()
+        .map(|g| g.as_str() == password)
+        .unwrap_or(false);
+    // Çalışan --server toml’u yeniden okumaz. İlk senkron / parola değişiminde yenile.
+    if engine_server_running() && !already {
         let bin = resolve_rustdesk_bin(&app)?;
         stop_engine_server();
         spawn_engine_server(&bin)?;
+    }
+    if let Ok(mut g) = RUNTIME_PASSWORD.lock() {
+        *g = password;
     }
     Ok(())
 }
@@ -625,9 +657,9 @@ fn write_engine_server_prefs(host: &str, key: &str, relay: &str) -> Result<(), S
     text = upsert_toml_option(&text, "custom-rendezvous-server", &host);
     text = upsert_toml_option(&text, "relay-server", &relay);
     text = upsert_toml_option(&text, "key", key);
-    // Parola doğruysa ekstra tık yok; parola yoksa karşı taraf onaylayabilir.
+    // Parola doğruysa ekstra tık yok; parola yoksa Deekx onay UI gösterir.
     text = upsert_toml_option(&text, "approve-mode", "password-click");
-    text = upsert_toml_option(&text, "verification-method", "use-both-passwords");
+    text = upsert_toml_option(&text, "verification-method", "use-permanent-password");
 
     std::fs::write(&path, text).map_err(|e| format!("prefs yazılamadı: {e}"))?;
     Ok(())
@@ -700,12 +732,23 @@ fn launch_rustdesk(
     configure_engine_cmd(&mut cmd, false);
     cmd.spawn()
         .map_err(|e| format!("Deekx motor başlatılamadı ({}): {e}", bin.display()))?;
+    hide_engine_ui_windows_best_effort();
     Ok(())
 }
 
-/// Deekx host açıkken motorun RustDesk ana penceresini gizle (best-effort).
-/// Gelen bağlantı onay penceresini gizleme — yalnızca --server açılış flaşı.
-/// Dikkat: başlık tam "Deekx" olan Tauri host penceresine dokunma.
+fn start_engine_window_guard() {
+    std::thread::Builder::new()
+        .name("deekx-engine-win".into())
+        .spawn(|| loop {
+            hide_engine_ui_windows_best_effort();
+            std::thread::sleep(Duration::from_millis(900));
+        })
+        .ok();
+}
+
+/// Motor süreçlerini görev çubuğundan düşür; ana ekran flaşını gizle.
+/// --connect oturum penceresi görünür kalır ama başlık/ikon Deekx olur.
+/// CM onay penceresi engine_cm izleyicisinde Deekx UI ile değiştirilir.
 fn hide_engine_ui_windows_best_effort() {
     #[cfg(windows)]
     {
@@ -718,24 +761,55 @@ public class DeekxHideEngine {
   public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
   [DllImport("user32.dll")] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern bool SetWindowText(IntPtr h, string t);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int n);
+  [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr h, int n, int v);
+  public static uint[] Pids = new uint[0];
+  const int GWL_EXSTYLE = -20;
+  const int WS_EX_APPWINDOW = 0x40000;
+  const int WS_EX_TOOLWINDOW = 0x80;
+  static bool IsEngine(uint pid) {
+    for (int i = 0; i < Pids.Length; i++) if (Pids[i] == pid) return true;
+    return false;
+  }
   public static void Run() {
     EnumWindows((h, l) => {
-      if (!IsWindowVisible(h)) return true;
-      var sb = new StringBuilder(256);
-      GetWindowText(h, sb, 256);
+      uint pid;
+      GetWindowThreadProcessId(h, out pid);
+      if (!IsEngine(pid)) return true;
+      var sb = new StringBuilder(512);
+      GetWindowText(h, sb, 512);
       var t = sb.ToString();
-      // Yalnızca motor ana ekranı — CM/onay ve Deekx host gizlenmez
-      if (t == "RustDesk" || t.StartsWith("RustDesk ") || t == "Deekx Engine" || t.StartsWith("Deekx Engine"))
+      if (t == "Deekx") return true;
+      bool home = t == "RustDesk" || t.StartsWith("RustDesk ") || t == "Deekx Engine" || t.StartsWith("Deekx Engine") || t.IndexOf("RustDesk") >= 0 && t.IndexOf("Remote Desktop") < 0 && t.IndexOf(" - ") < 0;
+      bool session = t.IndexOf("Remote Desktop") >= 0 || t.IndexOf("RustDesk") >= 0;
+      if (home && !session) {
         ShowWindow(h, 0);
+      }
+      int ex = GetWindowLong(h, GWL_EXSTYLE);
+      if (home && !session) {
+        SetWindowLong(h, GWL_EXSTYLE, (ex | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW);
+      }
+      if (!string.IsNullOrEmpty(t) && t.IndexOf("RustDesk") >= 0) {
+        SetWindowText(h, t.Replace("RustDesk", "Deekx"));
+      }
       return true;
     }, IntPtr.Zero);
   }
 }
 '@
 try { Add-Type -TypeDefinition $code -ErrorAction SilentlyContinue } catch {}
-try { [DeekxHideEngine]::Run() } catch {}
+$pids = @()
+Get-CimInstance Win32_Process | ForEach-Object {
+  if ($_.Name -match 'deekx-engine|rustdesk|RustDesk') { $pids += [uint32]$_.ProcessId }
+}
+try {
+  [DeekxHideEngine]::Pids = [uint32[]]$pids
+  [DeekxHideEngine]::Run()
+} catch {}
 "#;
         let mut cmd = Command::new("powershell");
         cmd.args([

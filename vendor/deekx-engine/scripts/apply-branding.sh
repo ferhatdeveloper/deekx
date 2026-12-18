@@ -64,6 +64,19 @@ if [[ -d "${SRC}/flutter/lib" ]]; then
     s/\x27RustDesk\x27/\x27Deekx\x27/g;
     s/RustDesk Remote Desktop/Deekx/g;
   '
+  # CM onay penceresi — kullanıcıya Deekx metni
+  if [[ -f "${SRC}/flutter/lib/desktop/pages/server_page.dart" ]]; then
+    perl -i -pe 's/\$\{translate\("Request access to your device"\)\}/Deekx — cihazınıza erişim isteniyor/g' \
+      "${SRC}/flutter/lib/desktop/pages/server_page.dart" || true
+    perl -i -pe "s/translate\(\"Permissions\"\)/\"İzinler\"/g" \
+      "${SRC}/flutter/lib/desktop/pages/server_page.dart" || true
+    perl -i -pe "s/text: 'Accept'/text: 'Kabul Et'/g; s/text: 'Cancel'/text: 'Reddet'/g" \
+      "${SRC}/flutter/lib/desktop/pages/server_page.dart" || true
+  fi
+  if [[ -f "${SRC}/flutter/lib/common.dart" ]]; then
+    perl -i -pe "s/final name = bind\\.mainGetAppNameSync\\(\\);/final name = 'Deekx';/" \
+      "${SRC}/flutter/lib/common.dart" || true
+  fi
 fi
 
 # Desktop entry

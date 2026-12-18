@@ -94,8 +94,9 @@ export function buildRustDeskCliArgs(input: {
   const id = cleanId(input.remoteId);
   const meta = sessionModeMeta(input.mode);
   const args = [meta.cliFlag, id];
-  if (input.password) {
-    args.push('--password', input.password);
+  const password = (input.password || '').trim();
+  if (password) {
+    args.push('--password', password);
   }
   if (input.forceRelay !== false) {
     args.push('--relay');
@@ -238,6 +239,10 @@ export async function syncIdFromRustDeskEngine(): Promise<{
     return { ok: false, error: 'Motor yalnızca masaüstünde' };
   }
   await ensureRustDeskEngine();
+  // Parolayı --server ayağa kalkmadan yaz; aksi halde motor eski/boş parolayı tutar.
+  const pwEarly = getOrCreateLocalPassword();
+  setLocalPassword(pwEarly);
+  await setRustDeskPassword(pwEarly);
   const online = await ensureEngineOnline();
 
   let got = await fetchRustDeskId();

@@ -101,6 +101,13 @@ jobs:
           $dll = Get-ChildItem -Path $dest -Filter "*.dll" | Select-Object -First 1
           if (-not $dll) { throw "sidecar DLL yok — kurulum exe paketlenmiş olabilir" }
 
+      - name: Brand sidecar as Deekx (UAC / taskbar)
+        shell: pwsh
+        run: |
+          $dest = Join-Path $env:GITHUB_WORKSPACE "src-tauri/resources/rustdesk"
+          $ico = Join-Path $env:GITHUB_WORKSPACE "src-tauri/icons/icon.ico"
+          & (Join-Path $env:GITHUB_WORKSPACE "scripts/brand-windows-engine.ps1") -EngineDir $dest -IconPath $ico
+
       - uses: actions/setup-node@v4
         with:
           node-version: "22"

@@ -106,6 +106,11 @@ export type IncomingConnectMsg = {
   fromLabel?: string;
   requestId: string;
   password?: string;
+  /** Motor CM üzerinden gelen gerçek uzak istek. */
+  engine?: boolean;
+  peerId?: string;
+  authorized?: boolean;
+  permissions?: import('./engineCm').EngineCmPermissions;
 };
 
 export function publishIncoming(msg: IncomingConnectMsg) {

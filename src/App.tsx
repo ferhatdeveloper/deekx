@@ -47,6 +47,7 @@ import {
   getOrCreateLocalPassword,
   subscribeIncoming,
 } from './lib/localSession';
+import { fetchEngineCmStatus } from './lib/engineCm';
 import { useTenant } from './saas/TenantContext';
 
 type Tab = 'list' | 'messages' | 'requests';
@@ -202,6 +203,35 @@ export default function App() {
       }
     });
   }, [mySessionId]);
+
+  // Motor CM (gelen onay) → Deekx markalı pencere. Native RustDesk CM kullanıcıya gösterilmez.
+  useEffect(() => {
+    let stop = false;
+    const tick = async () => {
+      const snap = await fetchEngineCmStatus();
+      if (stop || !snap) return;
+      if (snap.pending || snap.authorized) {
+        setIncoming({
+          type: 'request',
+          targetId: snap.peer_id || 'engine',
+          fromLabel: snap.peer_name || 'Deekx yetkili',
+          requestId: `engine-cm-${snap.peer_id || 'pending'}`,
+          engine: true,
+          peerId: snap.peer_id,
+          authorized: snap.authorized,
+          permissions: snap.permissions,
+        });
+      } else {
+        setIncoming((cur) => (cur?.engine ? null : cur));
+      }
+    };
+    void tick();
+    const id = window.setInterval(() => void tick(), 500);
+    return () => {
+      stop = true;
+      window.clearInterval(id);
+    };
+  }, []);
 
   useEffect(() => {
     const sync = () => {
@@ -367,7 +397,7 @@ export default function App() {
     }
 
     // Opsiyonel motor (yoksa sorun değil)
-    void openRustDeskConnection(id, password || undefined, mode);
+    void openRustDeskConnection(id, password.trim() || undefined, mode);
 
     const guest = !isCrmLoggedIn();
     if (guest) {

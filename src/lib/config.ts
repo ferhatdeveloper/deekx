@@ -156,7 +156,7 @@ export function hasRustDeskServerOverride(): boolean {
 }
 
 export const APP_NAME = 'Deekx';
-export const APP_VERSION = '0.1.5';
+export const APP_VERSION = '0.1.6';
 export const ONLINE_LIMIT = 1000;
 
 export const RUSTDESK_ANDROID_STORE =
