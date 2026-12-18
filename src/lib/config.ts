@@ -1,20 +1,125 @@
 /** Deekx self-host uzak motor (CRM bağımsız). */
-export const RUSTDESK_ID_SERVER =
+
+const LS_HOST = 'deekx.rd.idServer';
+const LS_KEY = 'deekx.rd.pubKey';
+const LS_RELAY = 'deekx.rd.relayServer';
+const LS_API = 'deekx.rd.apiServer';
+
+/** Derleme varsayılanları (env veya sabit). */
+export const RUSTDESK_ID_SERVER_DEFAULT =
   import.meta.env.VITE_RUSTDESK_ID_SERVER || 'id.exfinpdks.com';
 
-export const RUSTDESK_PUB_KEY =
+export const RUSTDESK_PUB_KEY_DEFAULT =
   import.meta.env.VITE_RUSTDESK_PUB_KEY ||
   'HROZ0LJA3iFUR7BfH3Yo5fDZWbJ0sUR4hjjVZT2GPW4=';
 
-/** Opsiyonel ayrı relay; boşsa hbbs host varsayılır. */
-export const RUSTDESK_RELAY_SERVER =
+export const RUSTDESK_RELAY_SERVER_DEFAULT =
   (import.meta.env.VITE_RUSTDESK_RELAY_SERVER as string | undefined) || '';
 
-export const RUSTDESK_API_SERVER =
+export const RUSTDESK_API_SERVER_DEFAULT =
   (import.meta.env.VITE_RUSTDESK_API_SERVER as string | undefined) || '';
 
+/** @deprecated kullan getRustDeskIdServer() — geriye uyum. */
+export const RUSTDESK_ID_SERVER = RUSTDESK_ID_SERVER_DEFAULT;
+/** @deprecated kullan getRustDeskPubKey() */
+export const RUSTDESK_PUB_KEY = RUSTDESK_PUB_KEY_DEFAULT;
+/** @deprecated */
+export const RUSTDESK_RELAY_SERVER = RUSTDESK_RELAY_SERVER_DEFAULT;
+/** @deprecated */
+export const RUSTDESK_API_SERVER = RUSTDESK_API_SERVER_DEFAULT;
+
+function lsGet(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function lsSet(key: string, value: string) {
+  try {
+    if (value) localStorage.setItem(key, value);
+    else localStorage.removeItem(key);
+  } catch {
+    /* ignore */
+  }
+}
+
+export function getRustDeskIdServer(): string {
+  return (lsGet(LS_HOST) || RUSTDESK_ID_SERVER_DEFAULT).trim() || RUSTDESK_ID_SERVER_DEFAULT;
+}
+
+export function getRustDeskPubKey(): string {
+  return (lsGet(LS_KEY) || RUSTDESK_PUB_KEY_DEFAULT).trim() || RUSTDESK_PUB_KEY_DEFAULT;
+}
+
+export function getRustDeskRelayServer(): string {
+  const r = (lsGet(LS_RELAY) || RUSTDESK_RELAY_SERVER_DEFAULT).trim();
+  return r || getRustDeskIdServer();
+}
+
+export function getRustDeskApiServer(): string {
+  return (lsGet(LS_API) || RUSTDESK_API_SERVER_DEFAULT).trim();
+}
+
+export type RustDeskServerOverride = {
+  host: string;
+  key: string;
+  relay: string;
+  api: string;
+};
+
+/** Motor + UI için etkin sunucu ayarı (localStorage override varsa onu kullanır). */
+export function getRustDeskServerConfig(): RustDeskServerOverride {
+  return {
+    host: getRustDeskIdServer(),
+    key: getRustDeskPubKey(),
+    relay: getRustDeskRelayServer(),
+    api: getRustDeskApiServer(),
+  };
+}
+
+/** Geçici doğrulama — sunucu alanlarını kaydet (boş = varsayılana dön). */
+export function setRustDeskServerOverride( partial: {
+  host?: string;
+  key?: string;
+  relay?: string;
+  api?: string;
+}): RustDeskServerOverride {
+  if (partial.host !== undefined) {
+    const h = partial.host.trim();
+    lsSet(LS_HOST, h && h !== RUSTDESK_ID_SERVER_DEFAULT ? h : '');
+  }
+  if (partial.key !== undefined) {
+    const k = partial.key.trim();
+    lsSet(LS_KEY, k && k !== RUSTDESK_PUB_KEY_DEFAULT ? k : '');
+  }
+  if (partial.relay !== undefined) {
+    const r = partial.relay.trim();
+    const defRelay = RUSTDESK_RELAY_SERVER_DEFAULT || RUSTDESK_ID_SERVER_DEFAULT;
+    lsSet(LS_RELAY, r && r !== defRelay ? r : '');
+  }
+  if (partial.api !== undefined) {
+    const a = partial.api.trim();
+    lsSet(LS_API, a && a !== RUSTDESK_API_SERVER_DEFAULT ? a : '');
+  }
+  return getRustDeskServerConfig();
+}
+
+export function resetRustDeskServerOverride(): RustDeskServerOverride {
+  lsSet(LS_HOST, '');
+  lsSet(LS_KEY, '');
+  lsSet(LS_RELAY, '');
+  lsSet(LS_API, '');
+  return getRustDeskServerConfig();
+}
+
+export function hasRustDeskServerOverride(): boolean {
+  return Boolean(lsGet(LS_HOST) || lsGet(LS_KEY) || lsGet(LS_RELAY) || lsGet(LS_API));
+}
+
 export const APP_NAME = 'Deekx';
-export const APP_VERSION = '0.1.0';
+export const APP_VERSION = '0.1.1';
 export const ONLINE_LIMIT = 1000;
 
 export const RUSTDESK_ANDROID_STORE =
@@ -30,12 +135,7 @@ export function rustdeskConfigPayload(): {
   relay: string;
   api: string;
 } {
-  return {
-    host: RUSTDESK_ID_SERVER,
-    key: RUSTDESK_PUB_KEY,
-    relay: RUSTDESK_RELAY_SERVER || RUSTDESK_ID_SERVER,
-    api: RUSTDESK_API_SERVER,
-  };
+  return getRustDeskServerConfig();
 }
 
 /**

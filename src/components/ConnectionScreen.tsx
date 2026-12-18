@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type CSSProperties, type FormEvent } from 'react';
 import { ConnectionHub } from './ConnectionHub';
 import type { IncomingConnectMsg } from '../lib/localSession';
-import { APP_NAME } from '../lib/config';
+import { APP_NAME, APP_VERSION } from '../lib/config';
 import {
   clearConnectionHistory,
   loadConnectionHistory,
@@ -250,6 +250,18 @@ export function ConnectionScreen({
             alt={APP_NAME}
             style={{ height: 26, width: 'auto' }}
           />
+          <span
+            style={{
+              marginLeft: 8,
+              fontSize: 11,
+              fontWeight: 800,
+              color: 'var(--dx-ink-muted)',
+              letterSpacing: '0.04em',
+            }}
+            title={`Deekx ${APP_VERSION}`}
+          >
+            v{APP_VERSION}
+          </span>
           <div style={{ flex: 1 }} />
           {linked && loggedIn && (
             <div style={headerChip}>
